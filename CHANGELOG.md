@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+## 1.13.0 - 2026-12-05
+
+**Highlights:** Checksum-pinned Sparkle 2.10.1 signing tools, opt-in current-signer authorization for source releases, frozen SSH tag objects for Go releases, and stricter draft resumption.
+
 - Accept checksum-pinned Sparkle 2.10.1 signing tools alongside 2.10.0 so Sparkle apps can adopt its NFC-path install and release-notes-link fixes; the `sparkle-version` default stays 2.10.0.
 - Discover source-release CI across the complete check-suite history, preserving older eligible runs and unknown checks when a commit exceeds GitHub's 1,000-suite REST window.
-
 - Pin CI actionlint to the upstream ShellCheck stdin deadlock fix, verifying the installed version before use and retaining integrated diagnostics.
 - Skip the protected Crabbox release snapshot only for verified regular documentation-only merge changes; preserve full builds for uncertain comparisons and all build inputs.
 - Clarify explicit allowlisted SSH key selection for version and compatibility release tags.
