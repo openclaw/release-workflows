@@ -40,7 +40,7 @@ jobs:
       app-entitlements: Resources/App.entitlements
       # Replace this synthetic public key and URL with the app's Info.plist values.
       sparkle-public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-      sparkle-version: '2.10.0'
+      sparkle-version: '2.10.1'
       appcast-path: appcast.xml
       appcast-feed-url: https://example.org/appcast.xml
       dmg-background: assets/dmg-background.png

@@ -276,7 +276,7 @@ jobs:
               from urllib.parse import urlsplit
               url=urlsplit(e['APPCAST_FEED_URL'])
               require(url.scheme=='https' and bool(url.hostname) and not url.username and not url.password and not url.fragment and not re.search(r'[\x00-\x20\x7f]',e['APPCAST_FEED_URL']), 'invalid appcast-feed-url')
-              require(e['SPARKLE_VERSION']=='2.10.0', 'unsupported checksum-pinned Sparkle version')
+              require(e['SPARKLE_VERSION'] in ('2.10.0','2.10.1'), 'unsupported checksum-pinned Sparkle version')
               events=json_input(e['CI_CHECK_EVENTS'],'ci-check-events')
               require(isinstance(events,list) and all(isinstance(x,str) and re.fullmatch('[a-z][a-z0-9_]*',x) for x in events) and len(events)==len(set(events)), 'invalid CI events')
               args=json_input(e['CLI_SMOKE_ARGS'],'cli-smoke-args')
@@ -739,7 +739,7 @@ jobs:
               from urllib.parse import urlsplit
               url=urlsplit(e['APPCAST_FEED_URL'])
               require(url.scheme=='https' and bool(url.hostname) and not url.username and not url.password and not url.fragment and not re.search(r'[\x00-\x20\x7f]',e['APPCAST_FEED_URL']), 'invalid appcast-feed-url')
-              require(e['SPARKLE_VERSION']=='2.10.0', 'unsupported checksum-pinned Sparkle version')
+              require(e['SPARKLE_VERSION'] in ('2.10.0','2.10.1'), 'unsupported checksum-pinned Sparkle version')
               events=json_input(e['CI_CHECK_EVENTS'],'ci-check-events')
               require(isinstance(events,list) and all(isinstance(x,str) and re.fullmatch('[a-z][a-z0-9_]*',x) for x in events) and len(events)==len(set(events)), 'invalid CI events')
               args=json_input(e['CLI_SMOKE_ARGS'],'cli-smoke-args')
@@ -997,7 +997,7 @@ jobs:
               from urllib.parse import urlsplit
               url=urlsplit(e['APPCAST_FEED_URL'])
               require(url.scheme=='https' and bool(url.hostname) and not url.username and not url.password and not url.fragment and not re.search(r'[\x00-\x20\x7f]',e['APPCAST_FEED_URL']), 'invalid appcast-feed-url')
-              require(e['SPARKLE_VERSION']=='2.10.0', 'unsupported checksum-pinned Sparkle version')
+              require(e['SPARKLE_VERSION'] in ('2.10.0','2.10.1'), 'unsupported checksum-pinned Sparkle version')
               events=json_input(e['CI_CHECK_EVENTS'],'ci-check-events')
               require(isinstance(events,list) and all(isinstance(x,str) and re.fullmatch('[a-z][a-z0-9_]*',x) for x in events) and len(events)==len(set(events)), 'invalid CI events')
               args=json_input(e['CLI_SMOKE_ARGS'],'cli-smoke-args')
@@ -1345,6 +1345,7 @@ jobs:
           set -euo pipefail
           case "$SPARKLE_VERSION" in
             2.10.0) sha=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c ;;
+            2.10.1) sha=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27 ;;
             *) echo 'unsupported checksum-pinned Sparkle version' >&2; exit 1 ;;
           esac
           curl --fail --silent --show-error --location "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" -o "$RUNNER_TEMP/sparkle.tar.xz"
@@ -1734,7 +1735,7 @@ jobs:
               from urllib.parse import urlsplit
               url=urlsplit(e['APPCAST_FEED_URL'])
               require(url.scheme=='https' and bool(url.hostname) and not url.username and not url.password and not url.fragment and not re.search(r'[\x00-\x20\x7f]',e['APPCAST_FEED_URL']), 'invalid appcast-feed-url')
-              require(e['SPARKLE_VERSION']=='2.10.0', 'unsupported checksum-pinned Sparkle version')
+              require(e['SPARKLE_VERSION'] in ('2.10.0','2.10.1'), 'unsupported checksum-pinned Sparkle version')
               events=json_input(e['CI_CHECK_EVENTS'],'ci-check-events')
               require(isinstance(events,list) and all(isinstance(x,str) and re.fullmatch('[a-z][a-z0-9_]*',x) for x in events) and len(events)==len(set(events)), 'invalid CI events')
               args=json_input(e['CLI_SMOKE_ARGS'],'cli-smoke-args')
@@ -2282,7 +2283,7 @@ jobs:
               from urllib.parse import urlsplit
               url=urlsplit(e['APPCAST_FEED_URL'])
               require(url.scheme=='https' and bool(url.hostname) and not url.username and not url.password and not url.fragment and not re.search(r'[\x00-\x20\x7f]',e['APPCAST_FEED_URL']), 'invalid appcast-feed-url')
-              require(e['SPARKLE_VERSION']=='2.10.0', 'unsupported checksum-pinned Sparkle version')
+              require(e['SPARKLE_VERSION'] in ('2.10.0','2.10.1'), 'unsupported checksum-pinned Sparkle version')
               events=json_input(e['CI_CHECK_EVENTS'],'ci-check-events')
               require(isinstance(events,list) and all(isinstance(x,str) and re.fullmatch('[a-z][a-z0-9_]*',x) for x in events) and len(events)==len(set(events)), 'invalid CI events')
               args=json_input(e['CLI_SMOKE_ARGS'],'cli-smoke-args')

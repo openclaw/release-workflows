@@ -46,11 +46,12 @@ test('production input validator rejects path, layout, version, secret and check
   Object.assign(base, { VERSION: '1.2.3', REPOSITORY_TYPE: 'openclaw', APP_NAME: 'Fixture', BUNDLE_IDENTIFIER: 'org.example.fixture', MINIMUM_SYSTEM_VERSION: '15.0', APP_BUILD_SCRIPT: 'scripts/build.sh', APP_ENTITLEMENTS: 'app.plist', SPARKLE_PUBLIC_KEY: Buffer.alloc(32, 1).toString('base64'), APPCAST_FEED_URL: 'https://example.test/feed.xml', DMG_BACKGROUND: 'assets/background.png', DMG_LAYOUT: JSON.stringify({ 'window-size': [720, 460], 'icon-size': 128, 'app-position': [180, 230], 'applications-position': [540, 230], 'volume-name': 'Fixture' }), GITHUB_OUTPUT: join(root, 'outputs') });
   const run = (patch) => spawnSync('python3', ['contract.py'], { cwd: root, env: { ...base, ...patch, PATH: process.env.PATH }, encoding: 'utf8' });
   assert.equal(run({}).status, 0);
+  for (const version of ['2.10.0', '2.10.1']) assert.equal(run({ SPARKLE_VERSION: version }).status, 0, version);
   for (const patch of [
     { APP_ENTITLEMENTS: '../unsafe' }, { APPCAST_PATH: '.' }, { APP_BUILD_SCRIPT: 'foo/../bad' },
     { CHECKSUM_FILENAME: 'Appcast.XML' }, { CHECKSUM_FILENAME: 'Fixture-1.2.3.app.zip' }, { CHECKSUM_FILENAME: 'hashes.' },
     { VERSION: '1.2.3-nightly.1' }, { VERSION: '01.2.3' }, { MINIMUM_SYSTEM_VERSION: '16.0' },
-    { SPARKLE_VERSION: 'latest' }, { SPARKLE_PUBLIC_KEY: 'bad' }, { APPCAST_FEED_URL: 'http://example.test/feed.xml' },
+    { SPARKLE_VERSION: 'latest' }, { SPARKLE_VERSION: '2.10.2' }, { SPARKLE_PUBLIC_KEY: 'bad' }, { APPCAST_FEED_URL: 'http://example.test/feed.xml' },
     { CLI_BUILD_SCRIPT: 'scripts/cli.sh' }, { NPM_PACK_SCRIPT: 'scripts/pack.sh' },
     { CI_CHECK_EVENTS: '["push","push"]' }, { CLI_SMOKE_ARGS: '--help' },
     { DMG_LAYOUT: '{}' }, { DMG_LAYOUT: base.DMG_LAYOUT.replace('128', 'true') },
