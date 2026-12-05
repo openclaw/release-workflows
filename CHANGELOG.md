@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Accept checksum-pinned Sparkle 2.10.1 signing tools alongside 2.10.0 so Sparkle apps can adopt its NFC-path install and release-notes-link fixes; the `sparkle-version` default stays 2.10.0.
 - Discover source-release CI across the complete check-suite history, preserving older eligible runs and unknown checks when a commit exceeds GitHub's 1,000-suite REST window.
 
 - Pin CI actionlint to the upstream ShellCheck stdin deadlock fix, verifying the installed version before use and retaining integrated diagnostics.

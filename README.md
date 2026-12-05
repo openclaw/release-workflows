@@ -188,7 +188,7 @@ Only one required reviewer must approve. If Peter dispatches and is the sole rev
 | `sparkle-public-key` | Required canonical base64 32-byte Ed25519 public key, exactly matching `SUPublicEDKey`. |
 | `appcast-feed-url` | Required HTTPS URL, exactly matching `SUFeedURL`. |
 | `appcast-path` | `appcast.xml`; tracked source feed and closeout destination. |
-| `sparkle-version` | `2.10.0`; only versions with a workflow-owned release-archive SHA-256 entry are accepted. |
+| `sparkle-version` | `2.10.0`; accepts `2.10.0` or `2.10.1`, the versions with a workflow-owned release-archive SHA-256 entry. Match the app's resolved Sparkle package. |
 | `dmg-background` | Required tracked PNG path, with pixel dimensions equal to the layout window. |
 | `dmg-layout` | Required data-only JSON schema below. No caller Python/settings/hooks run. |
 | `cli-build-script` | Empty disables standalone CLI; otherwise emits only the binary and companion `.dylib` files in `dist/sparkle-cli/`. |
