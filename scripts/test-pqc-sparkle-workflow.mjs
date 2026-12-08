@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, chmodSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -90,7 +90,7 @@ test('pinned callee is derived from authenticated current run metadata',async()=
  const execute=new AsyncFunction('github','context','core','process',code);const sha='a'.repeat(40);const context={repo:{owner:'openclaw',repo:'Peekaboo'},runId:11,sha:'b'.repeat(40)};
  for(const ref of [sha,'main','v2']){
   const outputs={};const github={rest:{actions:{getWorkflowRun:async()=>({data:{id:11,head_sha:context.sha,referenced_workflows:[{path:'openclaw/release-workflows/.github/workflows/release-sparkle-app-v2.yml@'+ref,sha,ref:'refs/heads/main'}]}})}}};
-  const run=()=>execute(github,context,{setOutput:(k,v)=>outputs[k]=v},{env:{}});
+  const run=()=>execute(github,context,{setOutput:(k,v)=>outputs[k]=v},{env:{PQC_BOOTSTRAP_SHA:sha}});
   if(ref===sha){await run();assert.equal(outputs.sha,sha);}else await assert.rejects(run,/callee/);
  }
 });
@@ -113,5 +113,32 @@ test('publisher streams, retains 5xx-only retry, and gates undraft on actual fil
    const run=()=>execute(github,{repo:{owner:'openclaw',repo:'Peekaboo'},runId:11},{warning(){},setOutput(){}},{env},customRequire,fetch,{timeout:()=>undefined},(fn,ms)=>{delays.push(ms);fn();});
    if(['ok','503'].includes(scenario)){await run();assert.equal(publication,1);assert.deepEqual(delays,scenario==='503'?[1000]:[]);}else{await assert.rejects(run);assert.equal(publication,0);if(scenario==='403')assert.equal(requests,1);}
   }finally{process.chdir(cwd);rmSync(dir,{recursive:true,force:true});}
+ }
+});
+
+test('reviewed source bootstrap binds whole canonical files before any keys',async()=>{
+ const jobs=['validate','provider-build','sign','package','pqc-sign','draft','verify','publish','closeout'];
+ const code=step(v2,'validate','Prepare complete reviewed PQ release tools').with.script;
+ for(const job of jobs){const s=step(v2,job,'Prepare complete reviewed PQ release tools');assert.equal(s.with.script,code);assert.equal(v2.jobs[job].steps[0],s);assert.equal(s.id,'pqc-tools');assert.equal(s.uses,'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3');assert.equal(s.env.PQC_SOURCE_FIRST_JOB,job==='validate'?'true':'false');assert.equal(s.env.PQC_EXPECTED_CALLEE_SHA,job==='validate'?'':'${{ needs.validate.outputs.pqc-callee-sha }}');}
+ assert.match(step(v2,'validate','Bind immutable v2 reusable workflow identity').with.script,/PQC_BOOTSTRAP_SHA/);
+ const execute=new AsyncFunction('github','context','core','process','require','fetch','AbortSignal','setTimeout',code);
+ const commit='a'.repeat(40),context={repo:{owner:'openclaw',repo:'Peekaboo'},runId:11};
+ const source=new Map(['release.py','policy.json','provider-lock.json','build-provider.sh'].map(name=>[name,readFileSync(new URL('./pqc-release-authenticity/'+name,import.meta.url))]));
+ for(const scenario of ['ok','reuse','callee-change','branch','wrong-repository','content-change','oversized','redirect','503','directory-link','file-link','changed-source']){
+  const dir=mkdtempSync(path.join(tmpdir(),'pqc-source-unit-'));const outputs={};let requests=0;const delays=[];
+  try{
+   const env={RUNNER_TEMP:dir,PQC_SOURCE_FIRST_JOB:'false',PQC_EXPECTED_CALLEE_SHA:scenario==='callee-change'?'c'.repeat(40):commit};
+   const run={id:11,repository:{full_name:scenario==='wrong-repository'?'other/repo':'openclaw/Peekaboo'},referenced_workflows:[{path:'openclaw/release-workflows/.github/workflows/release-sparkle-app-v2.yml@'+(scenario==='branch'?'main':commit),sha:commit}]};
+   const github={rest:{actions:{getWorkflowRun:async p=>{assert.equal(p.run_id,11);return{data:run};}}}};
+   const fetch=async(url,options)=>{requests++;assert.equal(options.redirect,'error');assert.deepEqual(options.headers,{'Accept-Encoding':'identity'});assert.ok(url.startsWith('https://raw.githubusercontent.com/openclaw/release-workflows/'+commit+'/scripts/pqc-release-authenticity/'));let raw=source.get(url.split('/').at(-1));assert.ok(raw);if(scenario==='503'&&requests===1)return{status:503,body:{cancel:async()=>{}}};if(scenario==='redirect')return{status:302,url};if(scenario==='content-change')raw=Buffer.from('x'.repeat(raw.length));if(scenario==='oversized')raw=Buffer.concat([raw,Buffer.from('x')]);return{status:200,url,headers:{get:k=>k==='content-length'?null:null},body:(async function*(){yield raw.subarray(0,2);yield raw.subarray(2);})()};};
+   const call=()=>execute(github,context,{setOutput:(k,v)=>outputs[k]=v},{env,getuid:()=>process.getuid()},require,fetch,{timeout:()=>undefined},(f,ms)=>{delays.push(ms);f();});
+   if(scenario==='directory-link')symlinkSync(dir,path.join(dir,'pqc-tools'));
+   if(['ok','reuse','503','file-link','changed-source'].includes(scenario)){
+    await call();assert.equal(outputs.sha,commit);for(const[name,raw]of source)assert.deepEqual(readFileSync(path.join(dir,'pqc-tools',name)),raw);
+    if(scenario==='reuse'){const before=requests;await call();assert.equal(requests,before);}
+    if(['file-link','changed-source'].includes(scenario)){const dest=path.join(dir,'pqc-tools');chmodSync(dest,0o700);const f=path.join(dest,'release.py');chmodSync(f,0o600);if(scenario==='file-link'){unlinkSync(f);symlinkSync(new URL('./pqc-release-authenticity/release.py',import.meta.url),f);}else writeFileSync(f,'changed');chmodSync(dest,0o500);await assert.rejects(call);}
+    if(scenario==='503')assert.deepEqual(delays,[1000]);
+   }else{await assert.rejects(call);if(['callee-change','branch','wrong-repository','directory-link'].includes(scenario))assert.equal(requests,0);}
+  }finally{const dest=path.join(dir,'pqc-tools');try{chmodSync(dest,0o700);}catch{}rmSync(dir,{recursive:true,force:true});}
  }
 });
