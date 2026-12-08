@@ -38,6 +38,9 @@ node scripts/test-swift-keychain-lifecycle.mjs
 node scripts/test-swift-draft-isolation.mjs
 node scripts/test-sparkle-tools.mjs
 node scripts/test-sparkle-workflow.mjs
+python3 scripts/sync-pqc-workflow-tools.py --check
+python3 scripts/test-pqc-release-authenticity.py
+node scripts/test-pqc-sparkle-workflow.mjs
 node scripts/test-stapler-validate.mjs
 node scripts/test-electron-workflow.mjs
 node scripts/test-electron-signing.mjs

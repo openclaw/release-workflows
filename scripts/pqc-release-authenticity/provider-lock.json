@@ -1,0 +1,68 @@
+{
+  "acceptedSigningLocks": [],
+  "build": {
+    "makeJobs": 4,
+    "maximumArchiveBytes": 67108864,
+    "maximumBuildBytes": 4294967296,
+    "maximumSeconds": 3600,
+    "maximumSourceBytes": 805306368,
+    "maximumSourceFiles": 12000,
+    "options": [
+      "no-shared",
+      "no-module",
+      "no-tests",
+      "no-docs",
+      "no-autoload-config"
+    ],
+    "reproducibility": {
+      "buildPath": null,
+      "prefix": null,
+      "sourceDateEpoch": null,
+      "sourcePath": null
+    },
+    "status": "pending",
+    "target": "darwin64-arm64",
+    "toolchain": {}
+  },
+  "provider": "OpenSSL",
+  "providerName": "default",
+  "qualification": {
+    "binarySha256": null,
+    "buildReceiptSha256": null,
+    "delivery": "reproducible-source-build-and-same-run-artifact",
+    "libcryptoSha256": null,
+    "platform": {},
+    "status": "pending"
+  },
+  "schemaVersion": 1,
+  "source": {
+    "archive": {
+      "browser_download_url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+      "digest": "sha256:809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+      "size": 53337293
+    },
+    "checksum": {
+      "browser_download_url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.sha256",
+      "digest": "sha256:1532f0d480492cb3b0ba11e1df47a156c67a574ea8d30cb48a33503bb6afedc3",
+      "size": 88
+    },
+    "commit": "938b2b47eb2a7c2d12fd0f23aa14b560249883ca",
+    "publicKeyringSha256": "09686dd513f68d78fd6a19148b8b63de7d950f0f148a2092f65dce623a1099a3",
+    "publicKeysBytes": 45049,
+    "publicKeysSha256": "56e106cd1c44bdb117aec24795f6dfbecaa9bfa0a2901b85331f0059aad16d53",
+    "publicKeysURL": "https://openssl-library.org/source/pubkeys.asc",
+    "releaseId": 464897690,
+    "repository": "openssl/openssl",
+    "signature": {
+      "browser_download_url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.asc",
+      "digest": "sha256:4e5d2a47208b18db1859b1c612bdb09b57a53c2941b643ace215081a0582798d",
+      "size": 931
+    },
+    "signingPrimaryFingerprint": "B146647E45A7B33947AB226B2A2C87D161692D40",
+    "signingSubkeyFingerprint": "C46ED3F2CBEFDA1FDAADA44264ED7B1DCCE71CB2",
+    "tag": "openssl-3.5.10",
+    "tagObject": "777d7e2866af4d21e9b1080c696ba5422b953d4f"
+  },
+  "type": "openclaw.release-provider-lock.v1",
+  "version": "3.5.10"
+}

@@ -4,6 +4,28 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      pqc-qualification:
+        description: Run the separately admitted public qualification
+        type: boolean
+        default: false
+      pqc-source-sha:
+        description: Exact reviewed release-workflows commit
+        type: string
+        default: ''
+      pqc-admission:
+        description: Exact internal source/resource/permission admission reference
+        type: string
+        default: ''
+      pqc-parser-sha256:
+        description: Reviewed release.py SHA-256 admitted for this proof
+        type: string
+        default: ''
+      pqc-redirect-hosts:
+        description: Comma-separated exact admitted blob hosts; empty observes first redirect only
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -17,6 +39,7 @@ env:
 
 jobs:
   validate:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -46,10 +69,13 @@ jobs:
           echo "$GOBIN" >> "$GITHUB_PATH"
       - name: Test actionlint installation and ShellCheck integration
         run: node scripts/test-actionlint-install.mjs
+      - name: Check embedded PQ workflow source
+        run: python3 scripts/sync-pqc-workflow-tools.py --check
       - name: Validate workflows
         run: scripts/validate-workflows.sh
 
   action-integration:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -168,6 +194,7 @@ jobs:
             core.info('same-run input/output artifact bytes, production source verifiers and github-script REST client passed');
 
   swift-keychain-lifecycle:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -186,6 +213,7 @@ jobs:
         run: node scripts/test-sparkle-tools.mjs
 
   macos-architecture:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: xcode-27
     strategy:
       fail-fast: false
@@ -202,6 +230,7 @@ jobs:
         run: bash scripts/smoke-macos-runner.sh
 
   homebrew-preflight-integration:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -213,3 +242,115 @@ jobs:
         with:
           script: |
             await require('./scripts/smoke-homebrew-preflight.cjs')({ github, core });
+
+  # Manual, credential-free observation only. Production qualification stays pending.
+  pqc-qualification-fixture:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-name: pqc-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.pqc-source-sha }}
+          persist-credentials: false
+      - name: Produce bounded public files
+        env:
+          PQC_SOURCE_SHA: ${{ inputs.pqc-source-sha }}
+          PQC_ADMISSION: ${{ inputs.pqc-admission }}
+        run: python3 scripts/qualify-pqc-artifact-transport.py fixtures --out "$RUNNER_TEMP/pqc-qualification-fixture"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pqc-qualification-fixture
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 1
+          overwrite: false
+
+  pqc-qualification-transport:
+    needs: pqc-qualification-fixture
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.pqc-source-sha }}
+          persist-credentials: false
+      - name: Run separately admitted offline qualification regressions
+        if: ${{ inputs.pqc-parser-sha256 != '' }}
+        env:
+          PQC_PARSER_SHA256: ${{ inputs.pqc-parser-sha256 }}
+        run: python3 scripts/qualify-pqc-artifact-transport.py self-test --parser-sha256 "$PQC_PARSER_SHA256"
+      - name: Observe authenticated artifact and genuine parser
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PQC_SOURCE_SHA: ${{ inputs.pqc-source-sha }}
+          PQC_ADMISSION: ${{ inputs.pqc-admission }}
+          PQC_PARSER_SHA256: ${{ inputs.pqc-parser-sha256 }}
+          PQC_REDIRECT_HOSTS: ${{ inputs.pqc-redirect-hosts }}
+          PQC_ARTIFACT_ID: ${{ needs.pqc-qualification-fixture.outputs.artifact-id }}
+          PQC_ARTIFACT_NAME: ${{ needs.pqc-qualification-fixture.outputs.artifact-name }}
+          PQC_ARTIFACT_DIGEST: ${{ needs.pqc-qualification-fixture.outputs.artifact-digest }}
+          PQC_READ_TOKEN: ${{ github.token }}
+        with:
+          retries: 0
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const crypto = require('node:crypto');
+            const {spawnSync} = require('node:child_process');
+            const out = path.join(process.env.RUNNER_TEMP, 'pqc-qualification-observation');
+            const result = spawnSync('python3', ['scripts/qualify-pqc-artifact-transport.py', 'collect', '--out', out], {env: process.env, stdio: 'inherit', timeout: 660000});
+            if (fs.existsSync(out)) {
+              const h = crypto.createHash('sha256');
+              for await (const chunk of fs.createReadStream(process.execPath)) h.update(chunk);
+              fs.writeFileSync(path.join(out, 'node-runtime.json'), JSON.stringify({type:'openclaw.pqc-runtime-observation.v1',nodeVersion:process.version,executable:process.execPath,sha256:h.digest('hex'),platform:process.platform,arch:process.arch,runId:context.runId,runAttempt:process.env.GITHUB_RUN_ATTEMPT,qualification:'pending'}, null, 2)+'\n', {flag:'wx',mode:0o600});
+            }
+            if (result.status !== 0) core.setFailed('PQC transport observation stopped; inspect the redacted receipt');
+      - name: Retain public observation bytes
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-qualification-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pqc-qualification-observation/observation.json
+            ${{ runner.temp }}/pqc-qualification-observation/node-runtime.json
+            ${{ runner.temp }}/pqc-qualification-observation/artifact.zip
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: false
+
+  pqc-qualification-native-arm64:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
+    runs-on: xcode-27
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.pqc-source-sha }}
+          persist-credentials: false
+      - name: Observe native runner and existing tools without building
+        env:
+          PQC_SOURCE_SHA: ${{ inputs.pqc-source-sha }}
+          PQC_ADMISSION: ${{ inputs.pqc-admission }}
+        run: python3 scripts/qualify-pqc-artifact-transport.py observe-runner --out "$RUNNER_TEMP/pqc-qualification-native"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-qualification-native-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pqc-qualification-native/runner.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: false

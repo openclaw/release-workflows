@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Source-owned parser tests; --openssl additionally runs genuine synthetic-key crypto."""
+import argparse
+import base64
+import copy
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import struct
+import tarfile
+import tempfile
+import unittest
+import warnings
+import zipfile
+import zlib
+
+ROOT=Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location('pqc_release',ROOT/'pqc-release-authenticity/release.py')
+r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
+args=argparse.ArgumentParser();args.add_argument('--openssl');args.add_argument('--scratch');args.add_argument('--public-fixtures');OPTIONS,REST=args.parse_known_args()
+
+def rejected(call):
+    try:call()
+    except (ValueError,AssertionError,OSError,KeyError,TypeError,json.JSONDecodeError,tarfile.TarError,RecursionError,struct.error,zlib.error):return
+    raise AssertionError('invalid input accepted')
+def env():
+    return dict(VERSION='4.9.11',TAG='v4.9.11',TARGET_SHA='96905c52e4231e8ee3b004500ffbafeb5ca3e7c0',DRY_RUN='false',TAG_OBJECT='05bd677778c68e4e37959d7030a1d0e2d31422a5',APP_NAME='Peekaboo',CLI_ARCHIVE_PREFIX='peekaboo-macos',CLI_BINARY_NAME='peekaboo',NPM_PACK_SCRIPT='scripts/build-npm-package.sh',CHECKSUM_FILENAME='checksums.txt',GITHUB_REPOSITORY=r.REPO,GITHUB_REPOSITORY_ID=str(r.REPO_ID),GITHUB_WORKFLOW_REF=r.REPO+'/.github/workflows/release.yml@refs/heads/main',GITHUB_WORKFLOW_SHA='a'*40,GITHUB_RUN_ID='101',GITHUB_RUN_ATTEMPT='3',PQC_CALLEE_SHA='b'*40,PQC_PRODUCER_ATTEMPT='1',PQC_PACKAGE_ID='201',PQC_SIGNER_ID='202',PQC_INPUTS_ID='203',PQC_FINAL_ID='204')
+def rows(e):return [dict(name=n,length=0,sha256=hashlib.sha256(b'').hexdigest(),sha384=hashlib.sha384(b'').hexdigest())for n in sorted(r.expected_names(e))]
+def manifest(e):return dict(r.context(e),signedAt=1,files=rows(e))
+def archive(path,entries,fmt=tarfile.PAX_FORMAT):
+    with tarfile.open(path,'w:gz',format=fmt)as tf:
+        for name,data,kind in entries:
+            t=tarfile.TarInfo(name);t.type=kind;t.size=len(data)if kind==tarfile.REGTYPE else 0;t.mode=0o600
+            if kind==tarfile.SYMTYPE:t.linkname='/tmp/escape'
+            tf.addfile(t,io.BytesIO(data)if t.size else None)
+
+class ParserTests(unittest.TestCase):
+    def test_real_selected_public_policy(self):
+        p=r.policy();self.assertEqual(p['signatureRequirement'],'ALL');self.assertEqual([x['algorithm']for x in p['keys']],list(r.ALGORITHMS));self.assertEqual(hashlib.sha256((r.HERE/'policy.json').read_bytes()).hexdigest(),'74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651')
+    def test_canonical_parser(self):
+        self.assertEqual(r.parse(b'{"a":1}',32),{'a':1})
+        for raw in (b'{"a":1,"a":2}',b'{ "a":1}',b'{"a":1.0}',b'{"a":true}',b'{"a":null}',b'{"a":-1}',b'{"a":9007199254740992}',b'\xef\xbb\xbf{}',b'{"a":"\\u0061"}',b'{"a":"\\n"}',b'['*12+b'0'+b']'*12):
+            with self.subTest(raw=raw):rejected(lambda:r.parse(raw,65536))
+        rejected(lambda:r.parse(b'{"a":1}',6))
+        for n in (4095,4096):r.parse(r.canonical({'a':'x'*n}),5000)
+        rejected(lambda:r.parse(r.canonical({'a':'x'*4097}),5000))
+        r.parse(r.canonical({'signature':'A'*6172}),16384)
+        rejected(lambda:r.parse(r.canonical({'signature':'A'*6173}),16384))
+    def test_manifest_identity_and_limits(self):
+        e=env();m=manifest(e);r.validate_manifest(r.canonical(m),e)
+        for key,value in [('sourceCommit','c'*40),('version','4.9.12'),('type',r.REHEARSAL),('signedAt',-1)]:
+            bad=copy.deepcopy(m);bad[key]=value;rejected(lambda:r.validate_manifest(r.canonical(bad),e))
+        for key,value in [('repository',{'id':1,'name':r.REPO}),('tag',{'name':e['TAG'],'object':'c'*40}),('files',list(reversed(m['files'])) )]:
+            bad=copy.deepcopy(m);bad[key]=value;rejected(lambda:r.validate_manifest(r.canonical(bad),e))
+        bad=copy.deepcopy(m);bad['workflow']['runAttempt']=3;rejected(lambda:r.validate_manifest(r.canonical(bad),e))
+        bad=copy.deepcopy(m);bad['files'][0]['length']=r.file_limit(bad['files'][0]['name'])+1;rejected(lambda:r.validate_manifest(r.canonical(bad),e))
+        e['DRY_RUN']='true';rehearsal=manifest(e);self.assertNotIn('object',rehearsal['tag']);r.validate_manifest(r.canonical(rehearsal),e)
+        rejected(lambda:r.validate_manifest(r.canonical(m),e))
+    def test_exact_parser_byte_and_manifest_aggregate_boundaries(self):
+        for cap in (r.LIMITS['manifest'],r.LIMITS['signatures']):
+            obj={str(i):'x'*4000 for i in range(cap//4000)};obj['last']='';room=cap-len(r.canonical(obj));obj['last']='x'*room
+            self.assertEqual(len(r.canonical(obj)),cap);r.parse(r.canonical(obj),cap)
+            obj['last']+='x';rejected(lambda:r.parse(r.canonical(obj),cap))
+        e=env();m=manifest(e);binary=[x for x in m['files']if r.file_limit(x['name'])==r.LIMITS['asset']]
+        self.assertGreaterEqual(len(binary),5)
+        for x in binary[:4]:x['length']=r.LIMITS['asset']
+        r.validate_manifest(r.canonical(m),e)
+        binary[4]['length']=1;rejected(lambda:r.validate_manifest(r.canonical(m),e));binary[4]['length']=0
+        binary[0]['length']+=1;rejected(lambda:r.validate_manifest(r.canonical(m),e))
+        bad=manifest(e);bad['files']*=4;rejected(lambda:r.validate_manifest(r.canonical(bad),e))
+    def test_streaming_file_boundary(self):
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td)/'payload';p.write_bytes(b'123');self.assertEqual(r.hashes(p,3)['length'],3)
+            p.write_bytes(b'1234');rejected(lambda:r.hashes(p,3))
+            p.unlink();p.symlink_to('/dev/null');rejected(lambda:r.hashes(p,3))
+    def test_filename_and_exact_roles(self):
+        r.filename('a'*255)
+        for n in ('a'*256,'../a','a/b','a.','a\\b','é','a\x00b'):rejected(lambda:r.filename(n))
+        self.assertEqual(len(r.expected_names(env())),10)
+        e=env();e['CLI_BINARY_NAME']='';e['NPM_PACK_SCRIPT']='';self.assertEqual(len(r.expected_names(e)),6)
+    def test_ecdsa_encoding(self):
+        for x,y in ((1,1),(r.N-1,r.N//2)):
+            raw=x.to_bytes(48,'big')+y.to_bytes(48,'big');self.assertEqual(r.der_to_raw(r.raw_to_der(raw)),raw)
+        for raw in (b'\0'*96,b'\1'*95,(1).to_bytes(48,'big')+(r.N//2+1).to_bytes(48,'big')):rejected(lambda:r.raw_to_der(raw))
+        good=r.raw_to_der((1).to_bytes(48,'big')+(2).to_bytes(48,'big'))
+        for der in (good+b'\0',b'\x30\x81'+good[1:],b'\x30\x07\x02\x02\x00\x01\x02\x01\x02'):rejected(lambda:r.der_to_raw(der))
+    def test_bounded_flat_transport(self):
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td);a=p/'a.tgz';archive(a,[('release-assets/'+'a'*255,b'x',tarfile.REGTYPE)]);out=r.unpack(a,p/'ok');self.assertEqual((out/('a'*255)).read_bytes(),b'x')
+            for i,entries in enumerate(([('release-assets/../escape',b'x',tarfile.REGTYPE)],[('release-assets/a',b'',tarfile.SYMTYPE)],[('release-assets/A',b'a',tarfile.REGTYPE),('release-assets/a',b'b',tarfile.REGTYPE)],[('other/a',b'x',tarfile.REGTYPE)])):
+                bad=p/('bad%d.tgz'%i);archive(bad,entries);dest=p/('bad%d'%i);rejected(lambda:r.unpack(bad,dest));self.assertFalse(dest.exists())
+            old=r.LIMITS['asset'];r.LIMITS['asset']=3
+            try:archive(p/'size.tgz',[('release-assets/a',b'1234',tarfile.REGTYPE)]);rejected(lambda:r.unpack(p/'size.tgz',p/'oversize'))
+            finally:r.LIMITS['asset']=old
+    def test_real_release_headroom(self):
+        # Accepted official Peekaboo v4.9.11 metadata, not a generated workload.
+        self.assertGreaterEqual(r.LIMITS['asset'],49590389*10);self.assertGreaterEqual(r.LIMITS['total'],192183343*10)
+        self.assertGreaterEqual(r.LIMITS['appcast'],43179*90);self.assertEqual(r.LIMITS['filename'],255)
+    def test_unqualified_provider_fails_before_execution(self):
+        lock=json.loads((r.HERE/'provider-lock.json').read_text())
+        if lock['qualification']['status']=='pending':rejected(lambda:r.Provider('/does/not/exist'))
+
+def zip_bytes(entries,descriptor=False):
+    class Sink(io.BytesIO):
+        def seek(self,*args):raise io.UnsupportedOperation('streaming ZIP')
+    out=Sink()if descriptor else io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore',UserWarning)
+        with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED)as z:
+            for name,data,mode in entries:
+                info=zipfile.ZipInfo(name);info.create_system=3;info.external_attr=mode<<16;info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,data)
+    return out.getvalue()
+def mutate_zip(raw,local=None,central=None):
+    b=bytearray(raw);c=b.index(b'PK\x01\x02')
+    for offset,fmt,value in local or():struct.pack_into(fmt,b,offset,value)
+    for offset,fmt,value in central or():struct.pack_into(fmt,b,c+offset,value)
+    return bytes(b)
+
+class TransportTests(unittest.TestCase):
+    def test_exact_zip_digest_stream_crc_and_atomic_promotion(self):
+        for descriptor in(False,True):
+            with self.subTest(descriptor=descriptor),tempfile.TemporaryDirectory()as td:
+                p=Path(td);data=zip_bytes([('a',b'payload',stat.S_IFREG|0o644),('b',b'',stat.S_IFREG|0o600)],descriptor);archive=p/'body.zip';archive.write_bytes(data)
+                r.extract_artifact(archive,p/'out',{'a':7,'b':1},r.sha(data),len(data));self.assertEqual((p/'out/a').read_bytes(),b'payload');self.assertEqual((p/'out/b').read_bytes(),b'');self.assertTrue(stat.S_ISREG((p/'out/a').lstat().st_mode));self.assertEqual(stat.S_IMODE((p/'out/a').stat().st_mode),0o600)
+                rejected(lambda:r.extract_artifact(archive,p/'out',{'a':7,'b':1},r.sha(data),len(data)));self.assertEqual((p/'out/a').read_bytes(),b'payload');self.assertEqual(list(p.glob('.pqc-artifact-*')),[])
+    def test_compressed_digest_precedes_zip_parsing(self):
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td);a=p/'body.zip';a.write_bytes(b'not a ZIP')
+            with self.assertRaisesRegex(ValueError,'compressed artifact digest'):r.extract_artifact(a,p/'out',{'a':10},'0'*64,a.stat().st_size)
+            self.assertFalse((p/'out').exists())
+    def test_malformed_zip_rejected_without_destination(self):
+        regular=stat.S_IFREG|0o600;good=zip_bytes([('a',b'123',regular)])
+        cases={
+            'traversal':zip_bytes([('../escape',b'x',regular)]),'absolute':zip_bytes([('/a',b'x',regular)]),'nested':zip_bytes([('a/b',b'x',regular)]),'backslash':zip_bytes([('a\\b',b'x',regular)]),'trailing-dot':zip_bytes([('a.',b'x',regular)]),
+            'duplicate':zip_bytes([('a',b'x',regular),('a',b'y',regular)]),'case':zip_bytes([('a',b'x',regular),('A',b'y',regular)]),'extra':zip_bytes([('a',b'x',regular),('b',b'y',regular)]),'missing':zip_bytes([]),
+            'link':zip_bytes([('a',b'target',stat.S_IFLNK|0o777)]),'fifo':zip_bytes([('a',b'x',stat.S_IFIFO|0o600)]),'directory':zip_bytes([('a/',b'',stat.S_IFDIR|0o700)]),
+            'crc':mutate_zip(good,[(14,'<I',0)],[(16,'<I',0)]),'length':mutate_zip(good,[(22,'<I',4)],[(24,'<I',4)]),'encrypted':mutate_zip(good,[(6,'<H',1)],[(8,'<H',1)]),'method':mutate_zip(good,[(8,'<H',12)],[(10,'<H',12)]),'zip64':mutate_zip(good,[(4,'<H',45)],[(6,'<H',45)]),
+            'declared-bomb':mutate_zip(good,[(22,'<I',0xffffffff)],[(24,'<I',0xffffffff)]),'prefix':b'junk'+good,'trailing':good+b'junk','truncated':good[:-1],'truncated-descriptor':zip_bytes([('a',b'123',regular)],True)[:-25]}
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td)
+            for label,data in cases.items():
+                with self.subTest(label=label):
+                    a=p/(label+'.zip');a.write_bytes(data);dest=p/(label+'-out');rejected(lambda:r.extract_artifact(a,dest,{'a':16},r.sha(data),len(data)));self.assertFalse(dest.exists());self.assertFalse((p/'escape').exists());self.assertEqual(list(p.glob('.pqc-artifact-*')),[])
+    def test_compressed_and_expanded_resource_limits(self):
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td);a=p/'body.zip';data=zip_bytes([('a',b'\0'*1048576,stat.S_IFREG|0o600)]);a.write_bytes(data);rejected(lambda:r.extract_artifact(a,p/'out',{'a':16},r.sha(data),len(data)));self.assertFalse((p/'out').exists())
+            data=zip_bytes([('a',b'1234',stat.S_IFREG|0o600)]);a.write_bytes(data);r.extract_artifact(a,p/'single',{'a':4},r.sha(data),len(data),True);self.assertEqual((p/'single').read_bytes(),b'1234');rejected(lambda:r.extract_artifact(a,p/'single',{'a':4},r.sha(data),len(data),True));rejected(lambda:r.extract_artifact(a,p/'wrong-size',{'a':4},r.sha(data),len(data)+1,True))
+    def test_exact_identity_replacement_and_successful_earlier_attempt(self):
+        e={**env(), 'PQC_RUN_HEAD_SHA':'c'*40,'CLI_BUILD_SCRIPT':'build-cli.sh'};name='sparkle-release-assets-101-1';digest='d'*64;data=dict(id=201,name=name,expired=False,digest='sha256:'+digest,size_in_bytes=123,workflow_run=dict(id=101,head_sha=e['PQC_RUN_HEAD_SHA']))
+        identity=r.artifact_identity(data,'package','201',name,digest,e);self.assertEqual(identity['attempt'],1)
+        run=dict(id=101,run_attempt=1,head_sha=e['PQC_RUN_HEAD_SHA'],referenced_workflows=[dict(path=r.CALLEE+'@'+e['PQC_CALLEE_SHA'],sha=e['PQC_CALLEE_SHA'])]);jobs=[dict(name='Caller / '+identity['job'],status='completed',conclusion='success',run_attempt=1)];r.artifact_producer(identity,run,jobs,e)
+        for field,value in [('id',202),('name','sparkle-release-assets-101-2'),('expired',True),('digest','sha256:'+'e'*64),('size_in_bytes',10**15),('workflow_run',dict(id=102,head_sha=e['PQC_RUN_HEAD_SHA']))]:
+            bad=copy.deepcopy(data);bad[field]=value;rejected(lambda:r.artifact_identity(bad,'package','201',name,digest,e))
+        for value in ('0','-1','201x','0201','9007199254740992'):rejected(lambda:r.artifact_identity(data,'package',value,name,digest,e))
+        bad=copy.deepcopy(run);bad['referenced_workflows'][0]['path']=r.CALLEE+'@main';rejected(lambda:r.artifact_producer(identity,bad,jobs,e));rejected(lambda:r.artifact_producer(identity,run,jobs*2,e));badjobs=copy.deepcopy(jobs);badjobs[0]['conclusion']='failure';rejected(lambda:r.artifact_producer(identity,run,badjobs,e))
+        self.assertEqual(set(r.transport_spec('raw',e)[2]),{'app.zip','cli.tar.gz','build-toolchain.json'});self.assertIn('LICENSE',r.transport_spec('inputs',e)[2]);e['CLI_BUILD_SCRIPT']='';self.assertNotIn('LICENSE',r.transport_spec('inputs',e)[2])
+    def test_pending_backend_fails_closed(self):
+        if r.ARTIFACT_TRANSPORT['status']=='pending':
+            with self.assertRaisesRegex(ValueError,'qualification pending'):r.transport_qualification()
+
+@unittest.skipUnless(OPTIONS.openssl,'genuine provider explicitly required')
+class RealProviderTests(unittest.TestCase):
+    def test_both_algorithms_and_actual_content(self):
+        provider=r.Provider(str(Path(OPTIONS.openssl).resolve()))
+        parent=Path(OPTIONS.scratch).resolve()if OPTIONS.scratch else None
+        if parent:parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='pqc-secretless-',dir=parent)as td:
+            d=Path(td);keys=[];public=copy.deepcopy(r.policy())
+            for k,alg in zip(public['keys'],r.ALGORITHMS):
+                key=d/('ml.pem'if alg==r.ML else 'ec.pem')
+                command=['genpkey','-provider','default','-algorithm','ML-DSA-87']if alg==r.ML else ['genpkey','-provider','default','-algorithm','EC','-pkeyopt','ec_paramgen_curve:P-384']
+                provider.call(command+['-out',key]);key.chmod(0o600);der=provider.call(['pkey','-provider','default','-in',key,'-pubout','-outform','DER']);raw=der[20:]if alg==r.ML else der[23:]
+                k.update(spkiDerBase64=r.b64(der),spkiSha256=r.sha(der),rawPublicSha256=r.sha(raw),keyId=hashlib.sha384(alg.encode()+b'\0'+raw).hexdigest());keys.append(key)
+                message=b'actual source-owned dual-provider test';sig=provider.sign(alg,key,message);provider.verify(alg,der,message,sig)
+                rejected(lambda:provider.verify(alg,der,message+b'!',sig));bad=bytearray(sig);bad[-1]^=1;rejected(lambda:provider.verify(alg,der,message,bytes(bad)))
+            # A test-local public-policy binding permits genuine synthetic signatures;
+            # the production file/constant and actual custody public identities stay unchanged.
+            previous=(r.HERE,r.POLICY_SHA256);policyraw=r.canonical(public);(d/'policy.json').write_bytes(policyraw);(d/'provider-lock.json').write_bytes((r.HERE/'provider-lock.json').read_bytes());r.HERE=d;r.POLICY_SHA256=r.sha(policyraw)
+            try:
+                r.policy();e=env();e['PQC_SIGNING_LOCK']=provider.locksha;root=d/'release-assets';root.mkdir()
+                for name in r.expected_names(e):(root/name).write_bytes(('synthetic content '+name).encode())
+                r.outer(root,e,write=True);message=r.freeze(root,e,provider);r.sign(root,e,provider,*keys);state=r.authenticate(root,e,provider)
+                self.assertEqual(state['producerRunAttempt'],1);self.assertEqual(state['verificationRunAttempt'],3)
+                before=(root/r.SIGNATURES).read_bytes();(root/e['CHECKSUM_FILENAME']).unlink();r.sign(root,e,provider,*keys);self.assertEqual(before,(root/r.SIGNATURES).read_bytes());self.assertEqual(message,(root/r.MANIFEST).read_bytes())
+                target=root/'RELEASE-NOTES.md';original=target.read_bytes();target.write_bytes(original+b'!');rejected(lambda:r.authenticate(root,e,provider));target.write_bytes(original)
+                sig=json.loads(before);sig['signatures'].pop();(root/r.SIGNATURES).write_bytes(r.canonical(sig));rejected(lambda:r.authenticate(root,e,provider));(root/r.SIGNATURES).write_bytes(before)
+                e['DRY_RUN']='true';rejected(lambda:r.authenticate(root,e,provider))
+            finally:r.HERE,r.POLICY_SHA256=previous
+
+if __name__=='__main__':unittest.main(argv=[__file__,*REST])

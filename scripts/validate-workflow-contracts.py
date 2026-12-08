@@ -401,3 +401,33 @@ example = json.loads(subprocess.check_output([
 if example['jobs']['release']['secrets'] != {name: '${{ secrets.' + name + ' }}' for name in required_sparkle_secrets}:
     raise SystemExit('Sparkle example must pass the six secret names explicitly')
 print('workflow trust contracts passed, including approval-gated Sparkle')
+
+# V2 is a separate entrypoint; original Sparkle checks above remain authoritative.
+pqc = json.loads(subprocess.check_output([
+    'ruby', '-rpsych', '-rjson', '-e',
+    'puts JSON.generate(Psych.safe_load(File.read(ARGV[0]), aliases: false))',
+    '.github/workflows/release-sparkle-app-v2.yml',
+], text=True))
+pqc_jobs = pqc['jobs']
+if set(pqc_jobs) != set(sparkle_jobs) | {'provider-build','pqc-sign'}:
+    raise SystemExit('invalid PQ Sparkle job graph')
+for name in ('sign','pqc-sign','verify'):
+    if pqc_jobs[name]['permissions'] != {'actions':'read'}:
+        raise SystemExit(f'PQ {name} permission expansion')
+for name, job in pqc_jobs.items():
+    source = json.dumps(job)
+    if name not in ('sign','pqc-sign') and 'secrets.' in source:
+        raise SystemExit(f'PQ secret outside protected signer: {name}')
+    if name in ('sign','pqc-sign','verify','provider-build') and 'actions/checkout' in source:
+        raise SystemExit(f'PQ protected/data job checks out caller source: {name}')
+    for step in job['steps']:
+        if 'uses' in step and not re.fullmatch(r'[^@]+@[0-9a-f]{40}',step['uses']):
+            raise SystemExit('PQ action must have immutable SHA pin')
+if pqc_jobs['verify']['strategy'] != sparkle_jobs['verify']['strategy']:
+    raise SystemExit('PQ verifier matrix changed')
+if pqc_jobs['pqc-sign']['environment'] != '${{ inputs.signing-environment }}':
+    raise SystemExit('PQ signing environment missing')
+verify_source = '\n'.join(step.get('run','') for step in pqc_jobs['verify']['steps'])
+if 'release.py" authenticate' not in verify_source or 'release.py" finish' not in verify_source:
+    raise SystemExit('PQ independent verifier boundary missing')
+print('PQ release-boundary source contracts passed')
