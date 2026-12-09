@@ -14,3 +14,8 @@
 
 # Public CI qualification source follows the release workflow owners.
 /scripts/qualify-pqc-artifact-transport.py @vincentkoc @steipete
+
+# Exact-owned checkout credential lifecycle.
+/scripts/prepare-checkout-credentials.py @vincentkoc @steipete
+/scripts/remove-checkout-credentials.py @vincentkoc @steipete
+/scripts/test-checkout-credential-lifecycle.mjs @vincentkoc @steipete

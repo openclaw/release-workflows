@@ -255,10 +255,128 @@ jobs:
       artifact-name: pqc-qualification-${{ github.run_id }}-${{ github.run_attempt }}
       artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Own checkout credential lifetime
+        id: checkout-scope
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PQC_CHECKOUT_PY'
+          # BEGIN CHECKOUT-CREDENTIAL-PREPARE
+          #!/usr/bin/env python3
+          """Create the exclusive namespace used by one immutable checkout action."""
+          import json
+          import os
+          import stat
+          import uuid
+
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+
+          root = os.path.realpath(os.environ['RUNNER_TEMP'])
+          require(os.path.isabs(root) and '\n' not in root and '\r' not in root, 'invalid runner temp')
+          flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+          rfd = os.open(root, flags)
+          try:
+              rs = os.fstat(rfd)
+              require(rs.st_uid == os.geteuid() and not rs.st_mode & 0o022, 'unsafe runner temp')
+              name = 'pqc-checkout-' + str(uuid.uuid4())
+              os.mkdir(name, 0o700, dir_fd=rfd)
+              dfd = os.open(name, flags, dir_fd=rfd)
+              try:
+                  ds = os.fstat(dfd)
+                  require(ds.st_uid == os.geteuid() and stat.S_IMODE(ds.st_mode) == 0o700
+                          and not os.listdir(dfd), 'unsafe checkout temp')
+                  receipt = {'version': 1, 'root': root, 'rootId': [rs.st_dev,rs.st_ino],
+                             'name': name, 'directoryId': [ds.st_dev,ds.st_ino]}
+                  with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                      out.write('path=' + os.path.join(root,name) + '\n')
+                      out.write('receipt=' + json.dumps(receipt,separators=(',',':')) + '\n')
+              finally:
+                  os.close(dfd)
+          finally:
+              os.close(rfd)
+          # END CHECKOUT-CREDENTIAL-PREPARE
+          PQC_CHECKOUT_PY
+      - id: source-checkout
+        env:
+          RUNNER_TEMP: ${{ steps.checkout-scope.outputs.path }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.pqc-source-sha }}
           persist-credentials: false
+      - name: Remove exact owned checkout credentials
+        if: ${{ always() && steps.checkout-scope.outcome == 'success' }}
+        env:
+          PQC_CHECKOUT_RECEIPT: ${{ steps.checkout-scope.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PQC_CHECKOUT_PY'
+          # BEGIN CHECKOUT-CREDENTIAL-CLEANUP
+          #!/usr/bin/env python3
+          """Delete only the receipt-bound checkout's regular credential files."""
+          import json
+          import os
+          import re
+          import stat
+
+          UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+          DIRECTORY = re.compile('pqc-checkout-' + UUID)
+          CREDENTIAL = re.compile('git-credentials-' + UUID + r'\.config', re.I)
+          FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+
+          def identity(s):
+              return [s.st_dev,s.st_ino]
+
+          root = os.path.realpath(os.environ['RUNNER_TEMP'])
+          require(os.path.isabs(root) and '\n' not in root and '\r' not in root, 'invalid runner temp')
+          rfd = os.open(root,FLAGS)
+          try:
+              rs = os.fstat(rfd)
+              require(rs.st_uid == os.geteuid() and not rs.st_mode & 0o022, 'unsafe runner temp')
+              raw = os.environ['PQC_CHECKOUT_RECEIPT']
+              require(len(raw) <= 4096, 'checkout receipt bound')
+              receipt = json.loads(raw)
+              require(set(receipt) == {'version','root','rootId','name','directoryId'}
+                      and receipt['version'] == 1 and receipt['root'] == root
+                      and receipt['rootId'] == identity(rs)
+                      and type(receipt['name']) is str and DIRECTORY.fullmatch(receipt['name']),
+                      'checkout receipt identity')
+              dfd = os.open(receipt['name'],FLAGS,dir_fd=rfd)
+              try:
+                  ds = os.fstat(dfd)
+                  require(identity(ds) == receipt['directoryId'] and ds.st_uid == os.geteuid()
+                          and stat.S_IMODE(ds.st_mode) == 0o700, 'checkout directory identity')
+                  def stable():
+                      require(identity(os.stat(root,follow_symlinks=False)) == identity(rs)
+                              and identity(os.stat(receipt['name'],dir_fd=rfd,follow_symlinks=False))
+                              == identity(ds), 'checkout directory replaced')
+                  stable()
+                  names = os.listdir(dfd)
+                  require(len(names) <= 256, 'checkout directory entry bound')
+                  for name in names:
+                      if not name.startswith('git-credentials-'):
+                          continue
+                      require(CREDENTIAL.fullmatch(name), 'unexpected credential filename')
+                      s = os.stat(name,dir_fd=dfd,follow_symlinks=False)
+                      require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid()
+                              and s.st_nlink == 1 and s.st_size <= 1048576, 'unsafe credential file')
+                      stable()
+                      # unlinkat on the held directory never follows a replaced file or parent.
+                      os.unlink(name,dir_fd=dfd)
+                  stable()
+                  require(not any(n.startswith('git-credentials-') for n in os.listdir(dfd)),
+                          'credential cleanup incomplete')
+                  # The directory remains available to checkout's ordinary post action.
+              finally:
+                  os.close(dfd)
+          finally:
+              os.close(rfd)
+          # END CHECKOUT-CREDENTIAL-CLEANUP
+          PQC_CHECKOUT_PY
       - name: Produce bounded public files
         env:
           PQC_SOURCE_SHA: ${{ inputs.pqc-source-sha }}
@@ -283,10 +401,128 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Own checkout credential lifetime
+        id: checkout-scope
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PQC_CHECKOUT_PY'
+          # BEGIN CHECKOUT-CREDENTIAL-PREPARE
+          #!/usr/bin/env python3
+          """Create the exclusive namespace used by one immutable checkout action."""
+          import json
+          import os
+          import stat
+          import uuid
+
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+
+          root = os.path.realpath(os.environ['RUNNER_TEMP'])
+          require(os.path.isabs(root) and '\n' not in root and '\r' not in root, 'invalid runner temp')
+          flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+          rfd = os.open(root, flags)
+          try:
+              rs = os.fstat(rfd)
+              require(rs.st_uid == os.geteuid() and not rs.st_mode & 0o022, 'unsafe runner temp')
+              name = 'pqc-checkout-' + str(uuid.uuid4())
+              os.mkdir(name, 0o700, dir_fd=rfd)
+              dfd = os.open(name, flags, dir_fd=rfd)
+              try:
+                  ds = os.fstat(dfd)
+                  require(ds.st_uid == os.geteuid() and stat.S_IMODE(ds.st_mode) == 0o700
+                          and not os.listdir(dfd), 'unsafe checkout temp')
+                  receipt = {'version': 1, 'root': root, 'rootId': [rs.st_dev,rs.st_ino],
+                             'name': name, 'directoryId': [ds.st_dev,ds.st_ino]}
+                  with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                      out.write('path=' + os.path.join(root,name) + '\n')
+                      out.write('receipt=' + json.dumps(receipt,separators=(',',':')) + '\n')
+              finally:
+                  os.close(dfd)
+          finally:
+              os.close(rfd)
+          # END CHECKOUT-CREDENTIAL-PREPARE
+          PQC_CHECKOUT_PY
+      - id: source-checkout
+        env:
+          RUNNER_TEMP: ${{ steps.checkout-scope.outputs.path }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.pqc-source-sha }}
           persist-credentials: false
+      - name: Remove exact owned checkout credentials
+        if: ${{ always() && steps.checkout-scope.outcome == 'success' }}
+        env:
+          PQC_CHECKOUT_RECEIPT: ${{ steps.checkout-scope.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PQC_CHECKOUT_PY'
+          # BEGIN CHECKOUT-CREDENTIAL-CLEANUP
+          #!/usr/bin/env python3
+          """Delete only the receipt-bound checkout's regular credential files."""
+          import json
+          import os
+          import re
+          import stat
+
+          UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+          DIRECTORY = re.compile('pqc-checkout-' + UUID)
+          CREDENTIAL = re.compile('git-credentials-' + UUID + r'\.config', re.I)
+          FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+
+          def identity(s):
+              return [s.st_dev,s.st_ino]
+
+          root = os.path.realpath(os.environ['RUNNER_TEMP'])
+          require(os.path.isabs(root) and '\n' not in root and '\r' not in root, 'invalid runner temp')
+          rfd = os.open(root,FLAGS)
+          try:
+              rs = os.fstat(rfd)
+              require(rs.st_uid == os.geteuid() and not rs.st_mode & 0o022, 'unsafe runner temp')
+              raw = os.environ['PQC_CHECKOUT_RECEIPT']
+              require(len(raw) <= 4096, 'checkout receipt bound')
+              receipt = json.loads(raw)
+              require(set(receipt) == {'version','root','rootId','name','directoryId'}
+                      and receipt['version'] == 1 and receipt['root'] == root
+                      and receipt['rootId'] == identity(rs)
+                      and type(receipt['name']) is str and DIRECTORY.fullmatch(receipt['name']),
+                      'checkout receipt identity')
+              dfd = os.open(receipt['name'],FLAGS,dir_fd=rfd)
+              try:
+                  ds = os.fstat(dfd)
+                  require(identity(ds) == receipt['directoryId'] and ds.st_uid == os.geteuid()
+                          and stat.S_IMODE(ds.st_mode) == 0o700, 'checkout directory identity')
+                  def stable():
+                      require(identity(os.stat(root,follow_symlinks=False)) == identity(rs)
+                              and identity(os.stat(receipt['name'],dir_fd=rfd,follow_symlinks=False))
+                              == identity(ds), 'checkout directory replaced')
+                  stable()
+                  names = os.listdir(dfd)
+                  require(len(names) <= 256, 'checkout directory entry bound')
+                  for name in names:
+                      if not name.startswith('git-credentials-'):
+                          continue
+                      require(CREDENTIAL.fullmatch(name), 'unexpected credential filename')
+                      s = os.stat(name,dir_fd=dfd,follow_symlinks=False)
+                      require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid()
+                              and s.st_nlink == 1 and s.st_size <= 1048576, 'unsafe credential file')
+                      stable()
+                      # unlinkat on the held directory never follows a replaced file or parent.
+                      os.unlink(name,dir_fd=dfd)
+                  stable()
+                  require(not any(n.startswith('git-credentials-') for n in os.listdir(dfd)),
+                          'credential cleanup incomplete')
+                  # The directory remains available to checkout's ordinary post action.
+              finally:
+                  os.close(dfd)
+          finally:
+              os.close(rfd)
+          # END CHECKOUT-CREDENTIAL-CLEANUP
+          PQC_CHECKOUT_PY
       - name: Run separately admitted offline qualification regressions
         if: ${{ inputs.pqc-parser-sha256 != '' }}
         env:
@@ -338,10 +574,128 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Own checkout credential lifetime
+        id: checkout-scope
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PQC_CHECKOUT_PY'
+          # BEGIN CHECKOUT-CREDENTIAL-PREPARE
+          #!/usr/bin/env python3
+          """Create the exclusive namespace used by one immutable checkout action."""
+          import json
+          import os
+          import stat
+          import uuid
+
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+
+          root = os.path.realpath(os.environ['RUNNER_TEMP'])
+          require(os.path.isabs(root) and '\n' not in root and '\r' not in root, 'invalid runner temp')
+          flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+          rfd = os.open(root, flags)
+          try:
+              rs = os.fstat(rfd)
+              require(rs.st_uid == os.geteuid() and not rs.st_mode & 0o022, 'unsafe runner temp')
+              name = 'pqc-checkout-' + str(uuid.uuid4())
+              os.mkdir(name, 0o700, dir_fd=rfd)
+              dfd = os.open(name, flags, dir_fd=rfd)
+              try:
+                  ds = os.fstat(dfd)
+                  require(ds.st_uid == os.geteuid() and stat.S_IMODE(ds.st_mode) == 0o700
+                          and not os.listdir(dfd), 'unsafe checkout temp')
+                  receipt = {'version': 1, 'root': root, 'rootId': [rs.st_dev,rs.st_ino],
+                             'name': name, 'directoryId': [ds.st_dev,ds.st_ino]}
+                  with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                      out.write('path=' + os.path.join(root,name) + '\n')
+                      out.write('receipt=' + json.dumps(receipt,separators=(',',':')) + '\n')
+              finally:
+                  os.close(dfd)
+          finally:
+              os.close(rfd)
+          # END CHECKOUT-CREDENTIAL-PREPARE
+          PQC_CHECKOUT_PY
+      - id: source-checkout
+        env:
+          RUNNER_TEMP: ${{ steps.checkout-scope.outputs.path }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.pqc-source-sha }}
           persist-credentials: false
+      - name: Remove exact owned checkout credentials
+        if: ${{ always() && steps.checkout-scope.outcome == 'success' }}
+        env:
+          PQC_CHECKOUT_RECEIPT: ${{ steps.checkout-scope.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PQC_CHECKOUT_PY'
+          # BEGIN CHECKOUT-CREDENTIAL-CLEANUP
+          #!/usr/bin/env python3
+          """Delete only the receipt-bound checkout's regular credential files."""
+          import json
+          import os
+          import re
+          import stat
+
+          UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+          DIRECTORY = re.compile('pqc-checkout-' + UUID)
+          CREDENTIAL = re.compile('git-credentials-' + UUID + r'\.config', re.I)
+          FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+          def require(ok, message):
+              if not ok:
+                  raise RuntimeError(message)
+
+          def identity(s):
+              return [s.st_dev,s.st_ino]
+
+          root = os.path.realpath(os.environ['RUNNER_TEMP'])
+          require(os.path.isabs(root) and '\n' not in root and '\r' not in root, 'invalid runner temp')
+          rfd = os.open(root,FLAGS)
+          try:
+              rs = os.fstat(rfd)
+              require(rs.st_uid == os.geteuid() and not rs.st_mode & 0o022, 'unsafe runner temp')
+              raw = os.environ['PQC_CHECKOUT_RECEIPT']
+              require(len(raw) <= 4096, 'checkout receipt bound')
+              receipt = json.loads(raw)
+              require(set(receipt) == {'version','root','rootId','name','directoryId'}
+                      and receipt['version'] == 1 and receipt['root'] == root
+                      and receipt['rootId'] == identity(rs)
+                      and type(receipt['name']) is str and DIRECTORY.fullmatch(receipt['name']),
+                      'checkout receipt identity')
+              dfd = os.open(receipt['name'],FLAGS,dir_fd=rfd)
+              try:
+                  ds = os.fstat(dfd)
+                  require(identity(ds) == receipt['directoryId'] and ds.st_uid == os.geteuid()
+                          and stat.S_IMODE(ds.st_mode) == 0o700, 'checkout directory identity')
+                  def stable():
+                      require(identity(os.stat(root,follow_symlinks=False)) == identity(rs)
+                              and identity(os.stat(receipt['name'],dir_fd=rfd,follow_symlinks=False))
+                              == identity(ds), 'checkout directory replaced')
+                  stable()
+                  names = os.listdir(dfd)
+                  require(len(names) <= 256, 'checkout directory entry bound')
+                  for name in names:
+                      if not name.startswith('git-credentials-'):
+                          continue
+                      require(CREDENTIAL.fullmatch(name), 'unexpected credential filename')
+                      s = os.stat(name,dir_fd=dfd,follow_symlinks=False)
+                      require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid()
+                              and s.st_nlink == 1 and s.st_size <= 1048576, 'unsafe credential file')
+                      stable()
+                      # unlinkat on the held directory never follows a replaced file or parent.
+                      os.unlink(name,dir_fd=dfd)
+                  stable()
+                  require(not any(n.startswith('git-credentials-') for n in os.listdir(dfd)),
+                          'credential cleanup incomplete')
+                  # The directory remains available to checkout's ordinary post action.
+              finally:
+                  os.close(dfd)
+          finally:
+              os.close(rfd)
+          # END CHECKOUT-CREDENTIAL-CLEANUP
+          PQC_CHECKOUT_PY
       - name: Observe native runner and existing tools without building
         env:
           PQC_SOURCE_SHA: ${{ inputs.pqc-source-sha }}

@@ -121,11 +121,29 @@ def synchronize(text,check=False):
     def replacement(m):
         indent=m.group(1);return '\n'.join(indent+x if x else '' for x in bootstrap().splitlines())
     updated=pattern.sub(replacement,text)
+    updated=synchronize_credentials(updated,6)
     if check:assert updated==text,'stale reviewed source bootstrap'
     return updated
+
+def synchronize_credentials(text,expected):
+    for mode,name in [('PREPARE','prepare-checkout-credentials.py'),('CLEANUP','remove-checkout-credentials.py')]:
+        credential=ROOT/'scripts'/name
+        assert stat.S_ISREG(credential.lstat().st_mode),'nonregular checkout lifecycle source'
+        body=credential.read_text().rstrip('\n')
+        assert 0<len(body.encode())<=32768,'checkout lifecycle source bound'
+        begin='# BEGIN CHECKOUT-CREDENTIAL-'+mode;end='# END CHECKOUT-CREDENTIAL-'+mode
+        lifecycle=re.compile(r'(?m)^( *)'+begin+r'\n.*?^\1'+end+r'$',re.S)
+        assert len(list(lifecycle.finditer(text)))==expected//2,'unexpected checkout lifecycle count'
+        def credential_replacement(m):
+            return '\n'.join(m.group(1)+line if line else '' for line in (begin+'\n'+body+'\n'+end).splitlines())
+        text=lifecycle.sub(credential_replacement,text)
+    return text
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--check',action='store_true');a=p.parse_args()
     path=ROOT/'.github/workflows/release-sparkle-app-v2.yml';old=path.read_text();new=synchronize(old,a.check)
     if not a.check and new!=old:path.write_text(new)
+    path=ROOT/'.github/workflows/ci.yml';old=path.read_text();new=synchronize_credentials(old,6)
+    if a.check:assert new==old,'stale CI checkout lifecycle source'
+    elif new!=old:path.write_text(new)
 if __name__=='__main__':main()
