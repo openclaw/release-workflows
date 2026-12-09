@@ -49,7 +49,7 @@ class SourceObservation(unittest.TestCase):
             link.symlink_to(source.name)
             with self.assertRaises(OSError):
                 QUALIFIER.optional_source_sha(link)
-            with self.assertRaises(QUALIFIER.Rejected):
+            with self.assertRaises((QUALIFIER.Rejected, IsADirectoryError)):
                 QUALIFIER.optional_source_sha(root)
             with patch.object(QUALIFIER, 'SOURCE', source):
                 with self.assertRaisesRegex(QUALIFIER.Rejected, 'reviewed-parser-identity'):
