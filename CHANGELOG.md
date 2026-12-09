@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.13.1 - 2026-12-08
+
+**Highlights:** Restore baseline Linux amd64 compatibility for split CGO releases.
+
 - Restore baseline Linux amd64 compatibility for split CGO releases by pinning the build and independent rebuild to Ubuntu 24.04 and rejecting newer ELF ISA requirements before artifact upload; thanks @Tosko4.
 
 ## 1.13.0 - 2026-12-05
