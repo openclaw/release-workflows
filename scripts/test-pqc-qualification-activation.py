@@ -108,6 +108,14 @@ class WorkflowContract(unittest.TestCase):
         for name in NORMAL:
             self.assertEqual(w['jobs'][name]['if'], "${{ github.event_name != 'workflow_dispatch' }}")
 
+    def test_qualification_source_keeps_workflow_owners(self):
+        owners = (ROOT / '.github/CODEOWNERS').read_text().splitlines()
+        for filename in ('qualify-pqc-artifact-transport.py',
+                         'prepare-checkout-credentials.py',
+                         'remove-checkout-credentials.py',
+                         'test-pqc-qualification-activation.py'):
+            self.assertIn('/scripts/' + filename + ' @vincentkoc @steipete', owners)
+
     def test_three_bounded_read_only_jobs(self):
         for name, minutes in zip(QUALIFICATION, (5, 15, 5)):
             job = self.workflow['jobs'][name]

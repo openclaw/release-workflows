@@ -4,3 +4,9 @@
 /scripts/validate-workflows.sh @vincentkoc @steipete
 /scripts/validate-workflow-contracts.py @vincentkoc @steipete
 /scripts/test-required-workflows.mjs @vincentkoc @steipete
+
+# Public CI qualification and exact-owned checkout credential lifecycle.
+/scripts/qualify-pqc-artifact-transport.py @vincentkoc @steipete
+/scripts/prepare-checkout-credentials.py @vincentkoc @steipete
+/scripts/remove-checkout-credentials.py @vincentkoc @steipete
+/scripts/test-pqc-qualification-activation.py @vincentkoc @steipete
