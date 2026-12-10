@@ -59,6 +59,13 @@ def sha_file(path, maximum=256 * 1024 * 1024):
         require(n == s.st_size, 'file-changed')
     return h.hexdigest()
 
+def optional_source_sha(path):
+    """Observe absent future product source without qualifying it."""
+    try:
+        return sha_file(path)
+    except FileNotFoundError:
+        return None
+
 def write_new(path, data):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'wb') as f:
@@ -133,7 +140,7 @@ def context():
             'runId': decimal(e['GITHUB_RUN_ID']), 'runAttempt': decimal(e['GITHUB_RUN_ATTEMPT']),
             'sourceSha': sha, 'workflowRef': e['GITHUB_WORKFLOW_REF'],
             'workflowSha': e['GITHUB_WORKFLOW_SHA'], 'admission': e['PQC_ADMISSION'],
-            'scriptSha256': sha_file(Path(__file__)), 'parserSha256': sha_file(SOURCE)}
+            'scriptSha256': sha_file(Path(__file__)), 'parserSha256': optional_source_sha(SOURCE)}
 
 def artifact_name(c):
     return 'pqc-qualification-%d-%d' % (c['runId'], c['runAttempt'])
@@ -297,7 +304,10 @@ class Client:
         raise Rejected('redirect-bound')
 
 def load_parser(expected):
-    raw = SOURCE.read_bytes()
+    try:
+        raw = SOURCE.read_bytes()
+    except FileNotFoundError:
+        raise Rejected('reviewed-parser-absent') from None
     require(digest(raw) == hex_value(expected, 64), 'reviewed-parser-identity')
     module = types.ModuleType('pqc_reviewed_release')
     module.__file__ = str(SOURCE)
@@ -422,7 +432,7 @@ def observe_runner(out):
               'clangVersion': command([clang, '--version']),
               'publicGpg': {k: tool(p) if (p := shutil.which(k)) else None for k in ('gpg', 'gpgv')},
               'providerBuilds': 0, 'providerBinarySha256': None,
-              'providerLockSha256': sha_file(SOURCE.parent / 'provider-lock.json')}
+              'providerLockSha256': optional_source_sha(SOURCE.parent / 'provider-lock.json')}
     write_json(out / 'runner.json', result)
     return 0
 

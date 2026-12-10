@@ -74,6 +74,8 @@ jobs:
           echo "$GOBIN" >> "$GITHUB_PATH"
       - name: Test actionlint installation and ShellCheck integration
         run: node scripts/test-actionlint-install.mjs
+      - name: Check credential-free qualification source
+        run: python3 scripts/test-pqc-qualification-activation.py
       - name: Check embedded PQ workflow source
         run: python3 scripts/sync-pqc-workflow-tools.py --check
       - name: Validate workflows

@@ -19,3 +19,4 @@
 /scripts/prepare-checkout-credentials.py @vincentkoc @steipete
 /scripts/remove-checkout-credentials.py @vincentkoc @steipete
 /scripts/test-checkout-credential-lifecycle.mjs @vincentkoc @steipete
+/scripts/test-pqc-qualification-activation.py @vincentkoc @steipete
