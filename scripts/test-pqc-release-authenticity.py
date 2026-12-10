@@ -116,8 +116,10 @@ class ParserTests(unittest.TestCase):
         self.assertGreaterEqual(r.LIMITS['appcast'],43179*90);self.assertEqual(r.LIMITS['filename'],255)
     def test_unqualified_provider_fails_before_execution(self):
         lock=json.loads((r.HERE/'provider-lock.json').read_text())
-        if lock['qualification']['status']!='qualified':
-            with self.assertRaisesRegex(ValueError,'provider qualification pending'):r.Provider('/does/not/exist')
+        for build,status in(('ready','pending'),('built','reproduction-pending'),('qualified','pending'),('built','qualified')):
+            pending=copy.deepcopy(lock);pending['build']['status']=build;pending['qualification']['status']=status
+            with self.subTest(build=build,status=status),mock.patch.object(r,'read_regular',return_value=r.canonical(pending)),mock.patch.object(r,'hashes',side_effect=AssertionError('binary accessed before qualification')),mock.patch.object(r.subprocess,'run',side_effect=AssertionError('provider executed before qualification')):
+                with self.assertRaisesRegex(ValueError,'provider qualification pending'):r.Provider('/does/not/exist')
 
 def zip_bytes(entries,descriptor=False):
     class Sink(io.BytesIO):

@@ -25,7 +25,7 @@
     },
     "sourceRegularBytes": 131483207,
     "sourceRegularFiles": 5785,
-    "status": "built",
+    "status": "qualified",
     "target": "darwin64-arm64",
     "toolchain": {
       "cc": {
@@ -76,7 +76,7 @@
       "sourceSha": "72c60d785008210bdbb1093284e39c7e140b104b",
       "xcodeVersion": "Xcode 27.1\nBuild version 27A9275"
     },
-    "buildReceiptSha256": "290d3b3549b5718f55561c008bcc3ec679de2bd1c70f876330bc6c63bb4b268f",
+    "buildReceiptSha256": "505c307802bddc1cebb595ee0f681e1ff394200383b46a3d191b077cda44ad88",
     "delivery": "reproducible-source-build-and-same-run-artifact",
     "libcryptoNormalization": {
       "bytes": 10135752,
@@ -102,7 +102,7 @@
       "system": "Darwin",
       "version": "27.0.1"
     },
-    "status": "reproduction-pending"
+    "status": "qualified"
   },
   "schemaVersion": 1,
   "source": {
