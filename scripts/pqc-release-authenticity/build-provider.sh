@@ -85,7 +85,7 @@ call([str(binary),'list','-signature-algorithms'],build);algorithms=(out/('comma
 require(version.startswith('OpenSSL 3.5.10 ')and 'default'in providers and 'ML-DSA-87'in algorithms and 'ECDSA'in algorithms,'selected provider capability')
 receipt=dict(schemaVersion=1,mode='bootstrap'if bootstrap else'reproduction',providerLockSha256=hashlib.sha256(raw).hexdigest(),sourceArchiveSha256=sha(archive),sourceFiles=count,sourceBytes=total,binarySha256=binary_hash,libcryptoSha256=libcrypto_hash,platform=current,linkage=linkage,configuration=dict(configdataSha256=sha(build/'configdata.pm'),makefileSha256=sha(build/'Makefile'),toolchain=t,environment=env,paths=plan['paths']),commands=commands)
 (out/'build-receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
-if bootstrap:
+if bootstrap or q['status']=='reproduction-pending':
     candidate=copy.deepcopy(lock);candidate['build']['status']='qualified';candidate['build']['reproducibility'].update(plan['paths']);candidate['qualification'].update(status='qualified',binarySha256=binary_hash,libcryptoSha256=libcrypto_hash,buildReceiptSha256=sha(out/'build-receipt.json'))
     (out/'provider-lock.candidate.json').write_text(json.dumps(candidate,sort_keys=True,indent=2)+'\n')
 PY

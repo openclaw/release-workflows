@@ -30,6 +30,12 @@ def rejected(call):
     try:call()
     except (ValueError,AssertionError,OSError,KeyError,TypeError,json.JSONDecodeError,tarfile.TarError,RecursionError,struct.error,zlib.error):return
     raise AssertionError('invalid input accepted')
+def synthetic_raw_public_key(key,der):
+    # Derive the complete algorithm prefix from the accepted public-policy SPKI.
+    # ML-DSA-87 has a 22-byte prefix; the P-384 SPKI has a 23-byte prefix.
+    original=base64.b64decode(key['spkiDerBase64'],validate=True);size=key['rawPublicBytes'];prefix=original[:-size]
+    r.require(der.startswith(prefix)and len(der)==len(prefix)+size,'synthetic SPKI encoding')
+    return der[len(prefix):]
 def env():
     return dict(VERSION='4.9.11',TAG='v4.9.11',TARGET_SHA='96905c52e4231e8ee3b004500ffbafeb5ca3e7c0',DRY_RUN='false',TAG_OBJECT='05bd677778c68e4e37959d7030a1d0e2d31422a5',APP_NAME='Peekaboo',CLI_ARCHIVE_PREFIX='peekaboo-macos',CLI_BINARY_NAME='peekaboo',NPM_PACK_SCRIPT='scripts/build-npm-package.sh',CHECKSUM_FILENAME='checksums.txt',GITHUB_REPOSITORY=r.REPO,GITHUB_REPOSITORY_ID=str(r.REPO_ID),GITHUB_WORKFLOW_REF=r.REPO+'/.github/workflows/release.yml@refs/heads/main',GITHUB_WORKFLOW_SHA='a'*40,GITHUB_RUN_ID='101',GITHUB_RUN_ATTEMPT='3',PQC_CALLEE_SHA='b'*40,PQC_PRODUCER_ATTEMPT='1',PQC_PACKAGE_ID='201',PQC_SIGNER_ID='202',PQC_INPUTS_ID='203',PQC_FINAL_ID='204')
 def rows(e):return [dict(name=n,length=0,sha256=hashlib.sha256(b'').hexdigest(),sha384=hashlib.sha384(b'').hexdigest())for n in sorted(r.expected_names(e))]
@@ -44,6 +50,11 @@ def archive(path,entries,fmt=tarfile.PAX_FORMAT):
 class ParserTests(unittest.TestCase):
     def test_real_selected_public_policy(self):
         p=r.policy();self.assertEqual(p['signatureRequirement'],'ALL');self.assertEqual([x['algorithm']for x in p['keys']],list(r.ALGORITHMS));self.assertEqual(hashlib.sha256((r.HERE/'policy.json').read_bytes()).hexdigest(),'74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651')
+    def test_synthetic_spki_uses_the_complete_real_prefix(self):
+        for key,prefix_bytes in zip(r.policy()['keys'],(22,23)):
+            der=base64.b64decode(key['spkiDerBase64']);raw=synthetic_raw_public_key(key,der)
+            self.assertEqual(len(der)-len(raw),prefix_bytes);self.assertEqual(r.sha(raw),key['rawPublicSha256'])
+            for bad in(der[:-1],der+b'\0',bytes([der[0]^1])+der[1:]):rejected(lambda:synthetic_raw_public_key(key,bad))
     def test_canonical_parser(self):
         self.assertEqual(r.parse(b'{"a":1}',32),{'a':1})
         for raw in (b'{"a":1,"a":2}',b'{ "a":1}',b'{"a":1.0}',b'{"a":true}',b'{"a":null}',b'{"a":-1}',b'{"a":9007199254740992}',b'\xef\xbb\xbf{}',b'{"a":"\\u0061"}',b'{"a":"\\n"}',b'['*12+b'0'+b']'*12):
@@ -105,7 +116,8 @@ class ParserTests(unittest.TestCase):
         self.assertGreaterEqual(r.LIMITS['appcast'],43179*90);self.assertEqual(r.LIMITS['filename'],255)
     def test_unqualified_provider_fails_before_execution(self):
         lock=json.loads((r.HERE/'provider-lock.json').read_text())
-        if lock['qualification']['status']=='pending':rejected(lambda:r.Provider('/does/not/exist'))
+        if lock['qualification']['status']!='qualified':
+            with self.assertRaisesRegex(ValueError,'provider qualification pending'):r.Provider('/does/not/exist')
 
 def zip_bytes(entries,descriptor=False):
     class Sink(io.BytesIO):
@@ -192,6 +204,7 @@ class ProviderBootstrapTests(unittest.TestCase):
         rejected(lambda:r.provider_build_plan(lock,True,{**current,'machine':'x86_64'},out))
         qualified=copy.deepcopy(lock);qualified['build']['status']='qualified';qualified['build']['reproducibility'].update(plan['paths']);qualified['qualification'].update(status='qualified',binarySha256='a'*64,libcryptoSha256='b'*64,buildReceiptSha256='c'*64)
         r.provider_build_plan(qualified,False,current,out);rejected(lambda:r.provider_build_plan(qualified,True,current,out));rejected(lambda:r.provider_build_plan(qualified,False,current,out+'-other'))
+        awaiting=copy.deepcopy(qualified);awaiting['build']['status']='built';awaiting['qualification']['status']='reproduction-pending';r.provider_build_plan(awaiting,False,current,out);rejected(lambda:r.provider_build_plan(awaiting,True,current,out))
     def test_macho_deployment_and_linkage_parser(self):
         def image(minimum=0x000f0000,cpu=0x0100000c,library=b'/usr/lib/libSystem.B.dylib',duplicate=False):
             version=struct.pack('<6I',0x32,24,1,minimum,0x001b0000,0);name=library+b'\0';size=(24+len(name)+7)&~7;dylib=struct.pack('<6I',0xc,size,24,0,0,0)+name+b'\0'*(size-24-len(name));commands=version*(2 if duplicate else 1)+dylib
@@ -220,7 +233,7 @@ class RealProviderTests(unittest.TestCase):
             for k,alg in zip(public['keys'],r.ALGORITHMS):
                 key=d/('ml.pem'if alg==r.ML else 'ec.pem')
                 command=['genpkey','-provider','default','-algorithm','ML-DSA-87']if alg==r.ML else ['genpkey','-provider','default','-algorithm','EC','-pkeyopt','ec_paramgen_curve:P-384']
-                provider.call(command+['-out',key]);key.chmod(0o600);der=provider.call(['pkey','-provider','default','-in',key,'-pubout','-outform','DER']);raw=der[20:]if alg==r.ML else der[23:]
+                provider.call(command+['-out',key]);key.chmod(0o600);der=provider.call(['pkey','-provider','default','-in',key,'-pubout','-outform','DER']);raw=synthetic_raw_public_key(k,der)
                 k.update(spkiDerBase64=r.b64(der),spkiSha256=r.sha(der),rawPublicSha256=r.sha(raw),keyId=hashlib.sha384(alg.encode()+b'\0'+raw).hexdigest());keys.append(key)
                 message=b'actual source-owned dual-provider test';sig=provider.sign(alg,key,message);provider.verify(alg,der,message,sig)
                 rejected(lambda:provider.verify(alg,der,message+b'!',sig));bad=bytearray(sig);bad[-1]^=1;rejected(lambda:provider.verify(alg,der,message,bytes(bad)))

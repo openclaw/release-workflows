@@ -414,7 +414,7 @@ def provider_source_requests(lock):
 def provider_acquire(lock,output):
     """Bounded public source acquisition; the builder separately verifies its signature."""
     requests=provider_source_requests(lock);root=Path(output);gpg=lock['build']['toolchain']['gpg']
-    require((lock['build']['status'],lock['qualification']['status'])in(('ready','pending'),('qualified','qualified')),'provider acquisition state')
+    require((lock['build']['status'],lock['qualification']['status'])in(('ready','pending'),('built','reproduction-pending'),('qualified','qualified')),'provider acquisition state')
     require(root.is_absolute()and '..'not in root.parts and root.parent.is_dir()and not root.parent.is_symlink()and not os.path.lexists(root),'exclusive source directory')
     require(Path(gpg['path']).is_absolute()and hashes(gpg['path'],134217728)['sha256']==gpg['sha256'],'public-key tool identity');root.mkdir(mode=0o700)
     class Redirect(urllib.request.HTTPRedirectHandler):
@@ -436,7 +436,7 @@ def provider_build_plan(lock,bootstrap,current_platform,output):
     """Pure plan shared by the credential-free builder and owning tests."""
     b=lock['build'];q=lock['qualification'];t=b['toolchain'];r=b['reproducibility'];out=Path(output)
     require(lock['version']=='3.5.10'and lock['providerName']=='default'and lock['source']['archive']['digest']=='sha256:'+SOURCE_SHA256,'provider source pin')
-    require((b['status'],q['status'])==(('ready','pending')if bootstrap else('qualified','qualified')),'provider build/platform qualification pending')
+    require((b['status'],q['status'])in((('ready','pending'),)if bootstrap else(('built','reproduction-pending'),('qualified','qualified'))),'provider build/platform qualification pending')
     require(q['platform']==current_platform,'build platform mismatch')
     require(q['delivery']=='reproducible-source-build-and-same-run-artifact','provider delivery contract')
     if bootstrap:require(all(q[k]is None for k in('binarySha256','libcryptoSha256','buildReceiptSha256')),'bootstrap cannot replace qualified output')

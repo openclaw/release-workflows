@@ -17,14 +17,14 @@
       "no-autoload-config"
     ],
     "reproducibility": {
-      "buildPath": null,
+      "buildPath": "/Users/runner/work/_temp/pqc-build/build",
       "prefix": "/opt/openclaw/pqc-openssl-3.5.10",
       "sourceDateEpoch": 1796135111,
-      "sourcePath": null
+      "sourcePath": "/Users/runner/work/_temp/pqc-build/source"
     },
     "sourceRegularBytes": 131483207,
     "sourceRegularFiles": 5785,
-    "status": "ready",
+    "status": "built",
     "target": "darwin64-arm64",
     "toolchain": {
       "cc": {
@@ -64,7 +64,7 @@
   "provider": "OpenSSL",
   "providerName": "default",
   "qualification": {
-    "binarySha256": null,
+    "binarySha256": "8be09abe40f9e06e1b5970b22cdd019f761b45c0ef49c56f9c52627c7c89a2d4",
     "bootstrapObservation": {
       "imageOS": "macos27",
       "imageVersion": "20261123.0387.2",
@@ -75,15 +75,15 @@
       "sourceSha": "72c60d785008210bdbb1093284e39c7e140b104b",
       "xcodeVersion": "Xcode 27.1\nBuild version 27A9275"
     },
-    "buildReceiptSha256": null,
+    "buildReceiptSha256": "290d3b3549b5718f55561c008bcc3ec679de2bd1c70f876330bc6c63bb4b268f",
     "delivery": "reproducible-source-build-and-same-run-artifact",
-    "libcryptoSha256": null,
+    "libcryptoSha256": "a121d2ee75a37cab008a650e2a0f7aeb94aecbd908e166e167cb93c398ce9e21",
     "platform": {
       "machine": "arm64",
       "system": "Darwin",
       "version": "27.0.1"
     },
-    "status": "pending"
+    "status": "reproduction-pending"
   },
   "schemaVersion": 1,
   "source": {
