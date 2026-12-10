@@ -234,7 +234,7 @@ Notarization retries at most three uploads, only for recognized pre-submission n
 
 ### Opt-in PQ release boundary
 
-`release-sparkle-app-v2.yml` adds a canonical ML-DSA-87 **and** P-384/SHA-384 release manifest for stable Peekaboo. Its provider qualification is pending, so the new entrypoint fails closed. Existing v1 callers and installed Sparkle behavior are unchanged. See [the source, custody, limits, recovery and activation contract](docs/pqc-release-authenticity.md).
+`release-sparkle-app-v2.yml` adds a canonical ML-DSA-87 **and** P-384/SHA-384 release manifest for stable Peekaboo. Its pinned OpenSSL 3.5.10 provider is qualified by a reproducible native ARM64 build and genuine secretless dual-signature proof. Caller activation and protected signing credentials remain separate approvals. Existing v1 callers and installed Sparkle behavior are unchanged. See [the source, custody, limits, recovery and activation contract](docs/pqc-release-authenticity.md).
 
 ## Electron desktop archetype
 
