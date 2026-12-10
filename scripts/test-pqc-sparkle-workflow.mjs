@@ -74,6 +74,19 @@ test('v2 remains opt-in and preserves native release boundaries',()=>{
   assert.match(step(v2,'validate','Require reviewed provider qualification and selected caller').run,/REQUIRE_SIGNED_TAG.*true/);
 });
 
+test('provider path is bound only where the runner context is available',()=>{
+  for(const job of Object.values(v2.jobs)){
+    assert.equal(job.env?.PQC_OPENSSL,undefined);
+    assert.doesNotMatch(JSON.stringify(job.env??{}),/\$\{\{\s*runner\./);
+  }
+  for(const[job,name,command]of[
+    ['pqc-sign','Bound and freeze canonical manifest before keys','freeze'],
+    ['pqc-sign','Sign identical canonical bytes with both selected keys','sign'],
+    ['verify','Verify inventory, Sparkle signature, sealed app, DMG, and CLI','authenticate'],
+  ])assert.ok(step(v2,job,name).run.includes('release.py" '+command+' --openssl "$RUNNER_TEMP/pqc-provider/openssl" --root'));
+  for(const job of ['pqc-sign','verify'])assert.match(step(v2,job,'Check complete same-run provider identity').run,/provider-check --openssl "\$RUNNER_TEMP\/pqc-provider\/openssl"/);
+});
+
 test('all native roles authenticate content before archive execution and bind upgraded receipts',()=>{
   const body=step(v2,'verify','Verify inventory, Sparkle signature, sealed app, DMG, and CLI').run;
   assert.ok(body.indexOf('release.py" authenticate')<body.indexOf('tar -xzf'));

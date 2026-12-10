@@ -2804,7 +2804,6 @@ jobs:
       PQC_SIGNER_ID: "${{ needs.sign.outputs.artifact-id }}"
       PQC_INPUTS_ID: "${{ needs.validate.outputs.frozen-inputs-id }}"
       PQC_PRODUCER_ATTEMPT: "${{ github.run_attempt }}"
-      PQC_OPENSSL: "${{ runner.temp }}/pqc-provider/openssl"
       CLI_BUILD_SCRIPT: "${{ inputs.cli-build-script }}"
     outputs:
       artifact-name: "${{ steps.name.outputs.artifact-name }}"
@@ -2974,7 +2973,7 @@ jobs:
       run: |
         set -euo pipefail
         python3 "$RUNNER_TEMP/pqc-tools/release.py" unpack --archive sparkle-release-assets.tar.gz --destination "$RUNNER_TEMP/pqc-sign-payload"
-        python3 "$RUNNER_TEMP/pqc-tools/release.py" freeze --root "$RUNNER_TEMP/pqc-sign-payload/release-assets"
+        python3 "$RUNNER_TEMP/pqc-tools/release.py" freeze --openssl "$RUNNER_TEMP/pqc-provider/openssl" --root "$RUNNER_TEMP/pqc-sign-payload/release-assets"
     - name: Sign identical canonical bytes with both selected keys
       env:
         PQC_ML_KEY: "${{ secrets.PQC_RELEASE_MLDSA87_PRIVATE_KEY_PEM }}"
@@ -2987,7 +2986,7 @@ jobs:
         printf '%s' "$PQC_ML_KEY" >"$keydir/ml.pem"
         printf '%s' "$PQC_EC_KEY" >"$keydir/ec.pem"
         unset PQC_ML_KEY PQC_EC_KEY
-        python3 "$RUNNER_TEMP/pqc-tools/release.py" sign --root "$RUNNER_TEMP/pqc-sign-payload/release-assets" --ml-key "$keydir/ml.pem" --ec-key "$keydir/ec.pem"
+        python3 "$RUNNER_TEMP/pqc-tools/release.py" sign --openssl "$RUNNER_TEMP/pqc-provider/openssl" --root "$RUNNER_TEMP/pqc-sign-payload/release-assets" --ml-key "$keydir/ml.pem" --ec-key "$keydir/ec.pem"
         COPYFILE_DISABLE=1 tar -czf "$GITHUB_WORKSPACE/sparkle-release-assets.tar.gz" -C "$RUNNER_TEMP/pqc-sign-payload" release-assets
     - name: Upload pqc-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -3212,7 +3211,6 @@ jobs:
       PQC_INPUTS_ID: "${{ needs.validate.outputs.frozen-inputs-id }}"
       PQC_PRODUCER_ATTEMPT: "${{ needs.pqc-sign.outputs.producer-attempt }}"
       PQC_FINAL_ID: "${{ needs.pqc-sign.outputs.artifact-id }}"
-      PQC_OPENSSL: "${{ runner.temp }}/pqc-provider/openssl"
       CLI_BUILD_SCRIPT: "${{ inputs.cli-build-script }}"
   verify:
     name: 7 · Independent Sparkle verify (${{ matrix.verifier }})
@@ -4420,7 +4418,7 @@ jobs:
         }
         # END stapler-validate
         python3 "$RUNNER_TEMP/pqc-tools/release.py" unpack --archive sparkle-release-assets.tar.gz --destination "$RUNNER_TEMP/sparkle-payload"
-        python3 "$RUNNER_TEMP/pqc-tools/release.py" authenticate --root "$RUNNER_TEMP/sparkle-payload/release-assets" --out "$RUNNER_TEMP/pqc-authenticated.json"
+        python3 "$RUNNER_TEMP/pqc-tools/release.py" authenticate --openssl "$RUNNER_TEMP/pqc-provider/openssl" --root "$RUNNER_TEMP/sparkle-payload/release-assets" --out "$RUNNER_TEMP/pqc-authenticated.json"
         cd "$RUNNER_TEMP/sparkle-payload"
         tar -xzf "$GITHUB_WORKSPACE/signer-original/signed-sparkle.tar.gz" -C "$GITHUB_WORKSPACE/signer-original"
         python3 - <<'PYCODE'
@@ -4574,7 +4572,6 @@ jobs:
       PQC_INPUTS_ID: "${{ needs.validate.outputs.frozen-inputs-id }}"
       PQC_PRODUCER_ATTEMPT: "${{ needs.pqc-sign.outputs.producer-attempt }}"
       PQC_FINAL_ID: "${{ needs.pqc-sign.outputs.artifact-id }}"
-      PQC_OPENSSL: "${{ runner.temp }}/pqc-provider/openssl"
       CLI_BUILD_SCRIPT: "${{ inputs.cli-build-script }}"
   publish:
     name: 8 · Publish verified Sparkle draft
@@ -4848,7 +4845,6 @@ jobs:
       PQC_INPUTS_ID: "${{ needs.validate.outputs.frozen-inputs-id }}"
       PQC_PRODUCER_ATTEMPT: "${{ needs.pqc-sign.outputs.producer-attempt }}"
       PQC_FINAL_ID: "${{ needs.pqc-sign.outputs.artifact-id }}"
-      PQC_OPENSSL: "${{ runner.temp }}/pqc-provider/openssl"
       CLI_BUILD_SCRIPT: "${{ inputs.cli-build-script }}"
       PQC_FINAL_NAME: "${{ needs.pqc-sign.outputs.artifact-name }}"
   handoff:
@@ -5128,7 +5124,6 @@ jobs:
       PQC_INPUTS_ID: "${{ needs.validate.outputs.frozen-inputs-id }}"
       PQC_PRODUCER_ATTEMPT: "${{ needs.pqc-sign.outputs.producer-attempt }}"
       PQC_FINAL_ID: "${{ needs.pqc-sign.outputs.artifact-id }}"
-      PQC_OPENSSL: "${{ runner.temp }}/pqc-provider/openssl"
       CLI_BUILD_SCRIPT: "${{ inputs.cli-build-script }}"
 'on':
   workflow_call:
