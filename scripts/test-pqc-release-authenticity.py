@@ -23,7 +23,7 @@ import zlib
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('pqc_release',ROOT/'pqc-release-authenticity/release.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
-args=argparse.ArgumentParser();args.add_argument('--openssl');args.add_argument('--provider-lock');args.add_argument('--scratch');args.add_argument('--public-fixtures');OPTIONS,REST=args.parse_known_args()
+args=argparse.ArgumentParser();args.add_argument('--openssl');args.add_argument('--provider-lock');args.add_argument('--scratch');args.add_argument('--public-fixtures');args.add_argument('--provider-archive-fixtures');OPTIONS,REST=args.parse_known_args()
 if OPTIONS.provider_lock and not OPTIONS.openssl:args.error('--provider-lock requires --openssl')
 
 def rejected(call):
@@ -224,6 +224,65 @@ class ProviderBootstrapTests(unittest.TestCase):
             p=Path(td)/'binary';p.write_bytes(image());self.assertEqual(r.provider_macho(p)['minimumSystemVersion'],'15.0.0')
             for body in(image(minimum=0x00100000),image(cpu=0x01000007),image(library=b'/tmp/hostile.dylib'),image(duplicate=True),image()[:-1]):
                 p.write_bytes(body);rejected(lambda:r.provider_macho(p))
+
+class ProviderArchiveTests(unittest.TestCase):
+    epoch=1796135111
+    @staticmethod
+    def member(name,payload,date=1):
+        name=name.encode()+b'\0';body=name+payload
+        header=(('#1/'+str(len(name))).ljust(16)+str(date).ljust(12)+'501'.ljust(6)+'20'.ljust(6)+'100644'.ljust(8)+str(len(body)).ljust(10)+'`\n').encode()
+        return header+body+(b'\n'if len(body)%2 else b'')
+    def archive(self,date=1):return b'!<arch>\n'+self.member('__.SYMDEF SORTED',b'symbols',date)+self.member('object.o',b'object payload',date)
+    def test_timestamp_only_normalization_and_full_hash(self):
+        raw=self.archive();expected=self.archive(self.epoch)
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td).resolve()/'libcrypto.a';p.write_bytes(raw)
+            receipt=r.provider_archive_timestamps(p,self.epoch,r.sha(expected))
+            self.assertEqual(p.read_bytes(),expected);self.assertEqual(receipt,dict(policy='ar-member-date-source-epoch-v1',sourceDateEpoch=self.epoch,bytes=len(raw),members=2,rawSha256=r.sha(raw),sha256=r.sha(expected)))
+            self.assertEqual(r.provider_archive_timestamps(p,self.epoch,r.sha(expected))['sha256'],r.sha(expected))
+            changed=raw.replace(b'object payload',b'changedpayload');p.write_bytes(changed)
+            with self.assertRaisesRegex(ValueError,'qualified archive output mismatch'):r.provider_archive_timestamps(p,self.epoch,r.sha(expected))
+            self.assertEqual(p.read_bytes(),changed)
+    def test_complete_archive_validation_before_write(self):
+        raw=self.archive();bad=[b'!<thin>\n'+raw[8:],raw[:30],raw[:-1],raw+b'x',raw[:24]+b'x'+raw[25:],raw[:66]+b'xx'+raw[68:],raw[:56]+b'9999999999'+raw[66:],raw[:8]+b'#1/4097'.ljust(16)+raw[24:]]
+        odd=b'!<arch>\n'+self.member('x',b'y');self.assertEqual(odd[-1:],b'\n');bad.append(odd[:-1]+b'x')
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td).resolve()/'libcrypto.a'
+            for body in bad:
+                with self.subTest(length=len(body),sha=r.sha(body)):
+                    p.write_bytes(body);rejected(lambda:r.provider_archive_timestamps(p,self.epoch));self.assertEqual(p.read_bytes(),body)
+            p.write_bytes(raw)
+            for epoch in(0,-1,10**12,'1',True):rejected(lambda:r.provider_archive_timestamps(p,epoch))
+            rejected(lambda:r.provider_archive_timestamps(p,self.epoch,deadline=0));self.assertEqual(p.read_bytes(),raw)
+    def test_archive_replacement_and_links_fail_closed(self):
+        raw=self.archive();expected=r.sha(self.archive(self.epoch));real_write=os.pwrite
+        with tempfile.TemporaryDirectory()as td:
+            root=Path(td).resolve();p=root/'libcrypto.a';p.write_bytes(raw);alias=root/'alias.a';alias.symlink_to(p)
+            rejected(lambda:r.provider_archive_timestamps(alias,self.epoch,expected));alias.unlink();os.link(p,alias);rejected(lambda:r.provider_archive_timestamps(p,self.epoch,expected));alias.unlink()
+            moved=root/'original.a';replacement=b'replacement must survive';swapped=False
+            def replace(fd,data,offset):
+                nonlocal swapped
+                if not swapped:p.rename(moved);p.write_bytes(replacement);swapped=True
+                return real_write(fd,data,offset)
+            with mock.patch.object(r.os,'pwrite',side_effect=replace):
+                with self.assertRaisesRegex(ValueError,'archive file replaced'):r.provider_archive_timestamps(p,self.epoch,expected)
+            self.assertTrue(swapped);self.assertEqual(p.read_bytes(),replacement)
+    @unittest.skipUnless(OPTIONS.provider_archive_fixtures,'retained authentic provider archives explicitly required')
+    def test_retained_whole_libraries_and_changed_object(self):
+        fixtures=json.loads(Path(OPTIONS.provider_archive_fixtures).read_text());lock=json.loads((r.HERE/'provider-lock.json').read_text());expected=lock['qualification']['libcryptoSha256'];epoch=lock['build']['reproducibility']['sourceDateEpoch'];date=str(epoch).encode().ljust(12,b' ')
+        self.assertEqual(fixtures['canonicalSha256'],expected);self.assertEqual(fixtures['sourceDateEpoch'],epoch);self.assertEqual(len(fixtures['archives']),2)
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td).resolve()/'libcrypto.a'
+            for item in fixtures['archives']:
+                raw=Path(item['path']).read_bytes();self.assertEqual(len(raw),item['bytes']);self.assertEqual(r.sha(raw),item['sha256']);self.assertNotEqual(r.sha(raw),expected)
+                p.write_bytes(raw);receipt=r.provider_archive_timestamps(p,epoch,expected);normalized=p.read_bytes();self.assertEqual(r.sha(normalized),expected);self.assertEqual(receipt['members'],len(fixtures['dateOffsets']))
+                restored=bytearray(normalized)
+                for offset in fixtures['dateOffsets']:
+                    self.assertTrue(raw[offset:offset+12].strip().isdigit());self.assertEqual(normalized[offset:offset+12],date);restored[offset:offset+12]=raw[offset:offset+12]
+                self.assertEqual(bytes(restored),raw,'every non-timestamp byte is preserved')
+                mutation=fixtures['objectPayloadMutationOffset'];self.assertNotIn(mutation,{x+i for x in fixtures['dateOffsets']for i in range(12)});changed=bytearray(raw);changed[mutation]^=1;p.write_bytes(changed)
+                with self.assertRaisesRegex(ValueError,'qualified archive output mismatch'):r.provider_archive_timestamps(p,epoch,expected)
+                self.assertEqual(p.read_bytes(),changed,'rejected whole-library mismatch is not rewritten')
 
 @unittest.skipUnless(OPTIONS.openssl,'genuine provider explicitly required')
 class RealProviderTests(unittest.TestCase):

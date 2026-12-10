@@ -458,6 +458,7 @@ def provider_build_plan(lock,bootstrap,current_platform,output):
     require(out.is_absolute()and '..'not in out.parts,'absolute build output required')
     require(b['target']=='darwin64-arm64'and b['deploymentTarget']=='15.0'and b['options']==['no-shared','no-module','no-tests','no-docs','no-autoload-config'],'reviewed build configuration')
     require(type(r['sourceDateEpoch'])is int and r['sourceDateEpoch']>0,'source epoch')
+    require(r['archiveTimestampPolicy']=='ar-member-date-source-epoch-v1','reviewed archive timestamp policy')
     require(Path(r['prefix']).is_absolute()and '..'not in Path(r['prefix']).parts,'reviewed install prefix')
     paths=dict(sourcePath=str(out/'source'),buildPath=str(out/'build'))
     require(all(r[k]is None for k in paths)if bootstrap else all(r[k]==v for k,v in paths.items()),'reviewed reproducible build paths')
@@ -465,6 +466,61 @@ def provider_build_plan(lock,bootstrap,current_platform,output):
         require(Path(t[k]['path']).is_absolute(),'reviewed tool path');hexstr(t[k]['sha256'],64)
     require(all(Path(t[k]).is_absolute()for k in('sdkroot','developerDir')),'reviewed SDK paths')
     return dict(paths=paths,environment={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LC_ALL':'C','TZ':'UTC','OPENSSL_CONF':'/dev/null','OPENSSL_MODULES':'/nonexistent/pqc-modules','CC':t['cc']['path'],'SDKROOT':t['sdkroot'],'DEVELOPER_DIR':t['developerDir'],'TMPDIR':str(out/'tmp'),'SOURCE_DATE_EPOCH':str(r['sourceDateEpoch']),'MACOSX_DEPLOYMENT_TARGET':b['deploymentTarget'],'CFLAGS':'-mmacosx-version-min='+b['deploymentTarget'],'LDFLAGS':'-mmacosx-version-min='+b['deploymentTarget']})
+def provider_archive_timestamps(path,epoch,expected=None,deadline=None):
+    """Normalize only ar member dates; retain and authenticate every other byte."""
+    require(type(epoch)is int and 0<epoch<10**12,'archive source epoch')
+    if expected is not None:hexstr(expected,64)
+    path=Path(path);require(path.is_absolute()and '..'not in path.parts,'absolute archive path')
+    parent=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    fd=None
+    def timely():require(deadline is None or time.monotonic()<=deadline,'archive normalization deadline')
+    def identity(s):return(s.st_dev,s.st_ino,s.st_size)
+    try:
+        directory=os.fstat(parent)
+        require(directory.st_uid==os.geteuid()and not directory.st_mode&0o022,'archive directory owner/mode')
+        fd=os.open(path.name,os.O_RDWR|os.O_NOFOLLOW,dir_fd=parent);before=os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode)and before.st_uid==os.geteuid()and before.st_nlink==1 and 8<before.st_size<=134217728,'archive file type/size/owner')
+        def stable():
+            timely();current=os.stat(path.name,dir_fd=parent,follow_symlinks=False)
+            require(identity(current)==identity(before)and current.st_nlink==1,'archive file replaced')
+            p=path.parent.lstat();require((p.st_dev,p.st_ino)==(directory.st_dev,directory.st_ino),'archive directory replaced')
+        def read():
+            with os.fdopen(os.dup(fd),'rb')as stream:
+                stream.seek(0);body=stream.read(before.st_size+1)
+            require(len(body)==before.st_size,'archive length changed');return body
+        stable();raw=read();require(raw[:8]==b'!<arch>\n','regular ar archive required')
+        canonical=bytearray(raw);offset=8;dates=[];date=str(epoch).encode().ljust(12,b' ')
+        while offset<len(raw):
+            timely();require(len(dates)<20000 and offset+60<=len(raw),'archive member/header bound')
+            header=raw[offset:offset+60]
+            require(header[58:]==b'`\n'and all(32<=c<=126 for c in header[:58]),'archive header encoding')
+            for field,pattern in((header[16:28],rb'[0-9]+ *'),(header[28:34],rb'[0-9]+ *'),(header[34:40],rb'[0-9]+ *'),(header[40:48],rb'[0-7]+ *'),(header[48:58],rb'[0-9]+ *')):
+                require(re.fullmatch(pattern,field),'archive numeric header')
+            size=int(header[48:58]);end=offset+60+size
+            require(end<=len(raw)and end+(size%2)<=len(raw),'archive member length')
+            name=header[:16].rstrip(b' ');require(name,'archive member name')
+            if name.startswith(b'#1/'):
+                require(re.fullmatch(rb'#1/[1-9][0-9]*',name),'archive extended name')
+                n=int(name[3:]);require(n<=4096 and n<=size,'archive extended name length')
+                value=raw[offset+60:offset+60+n].rstrip(b'\0')
+                require(value and all(32<=c<=126 for c in value),'archive extended name encoding')
+            require(size%2==0 or raw[end:end+1]==b'\n','archive member padding')
+            dates.append(offset+16);canonical[offset+16:offset+28]=date;offset=end+(size%2)
+        require(offset==len(raw)and dates,'complete archive required')
+        digest=sha(canonical);require(expected is None or digest==expected,'qualified archive output mismatch')
+        # Validate the entire input before touching it. Writes use only the held
+        # descriptor; a replaced path is never followed or overwritten.
+        stable();now=os.fstat(fd)
+        require((now.st_mtime_ns,now.st_ctime_ns)==(before.st_mtime_ns,before.st_ctime_ns),'archive changed during validation')
+        for position in dates:
+            stable();written=0
+            while written<len(date):
+                n=os.pwrite(fd,date[written:],position+written);require(n>0,'archive timestamp write');written+=n
+        os.fsync(fd);stable();require(sha(read())==digest,'archive normalization identity');stable()
+        return dict(policy='ar-member-date-source-epoch-v1',sourceDateEpoch=epoch,bytes=len(raw),members=len(dates),rawSha256=sha(raw),sha256=digest)
+    finally:
+        if fd is not None:os.close(fd)
+        os.close(parent)
 def provider_macho(path):
     """Read the real binary's architecture/deployment/linkage without executing it."""
     raw=read_regular(path,134217728);require(len(raw)>=32,'Mach-O header');magic,cpu,subtype,kind,ncmds,size,flags,reserved=struct.unpack_from('<8I',raw)

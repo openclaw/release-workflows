@@ -17,6 +17,7 @@
       "no-autoload-config"
     ],
     "reproducibility": {
+      "archiveTimestampPolicy": "ar-member-date-source-epoch-v1",
       "buildPath": "/Users/runner/work/_temp/pqc-build/build",
       "prefix": "/opt/openclaw/pqc-openssl-3.5.10",
       "sourceDateEpoch": 1796135111,
@@ -77,7 +78,25 @@
     },
     "buildReceiptSha256": "290d3b3549b5718f55561c008bcc3ec679de2bd1c70f876330bc6c63bb4b268f",
     "delivery": "reproducible-source-build-and-same-run-artifact",
-    "libcryptoSha256": "a121d2ee75a37cab008a650e2a0f7aeb94aecbd908e166e167cb93c398ce9e21",
+    "libcryptoNormalization": {
+      "bytes": 10135752,
+      "members": 1037,
+      "observations": [
+        {
+          "rawSha256": "a121d2ee75a37cab008a650e2a0f7aeb94aecbd908e166e167cb93c398ce9e21",
+          "runAttempt": 1,
+          "runId": 48476502569
+        },
+        {
+          "rawSha256": "592f073f9e8d0f74349e544837f0af56229e51b9bc38db0c73c95acdf9398fa5",
+          "runAttempt": 1,
+          "runId": 48499899608
+        }
+      ],
+      "sourceDateEpoch": 1796135111,
+      "status": "derived-from-retained-authentic-archives"
+    },
+    "libcryptoSha256": "b161f841fbb74346218d6ab1102885fdf41c9998494e67424b145e934796237a",
     "platform": {
       "machine": "arm64",
       "system": "Darwin",
