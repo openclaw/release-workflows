@@ -420,7 +420,7 @@ def provider_resource_guard(output):
         before=os.fstat(fd);require(stat.S_ISDIR(before.st_mode)and before.st_uid==os.geteuid(),'provider resource directory owner')
         space=os.fstatvfs(fd);available=space.f_bavail*space.f_frsize
         require(available>=required,'provider requires 5 GiB available space')
-        after=root.parent.stat(follow_symlinks=False);require((before.st_dev,before.st_ino)==(after.st_dev,after.st_ino),'provider resource directory replaced')
+        after=root.parent.lstat();require((before.st_dev,before.st_ino)==(after.st_dev,after.st_ino),'provider resource directory replaced')
         return dict(directory=str(root.parent),device=before.st_dev,inode=before.st_ino,availableBytes=available,requiredBytes=required)
     finally:os.close(fd)
 def provider_acquire(lock,output):
