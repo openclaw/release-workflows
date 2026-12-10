@@ -728,12 +728,13 @@ jobs:
           PQC_PROVIDER_MODE: ${{ inputs.pqc-provider-proof }}
         run: |
           set -euo pipefail
+          set --
           case "$PQC_PROVIDER_MODE" in
-            bootstrap) mode=(--bootstrap) ;;
-            reproduce) mode=() ;;
+            bootstrap) set -- --bootstrap ;;
+            reproduce) ;;
             *) exit 2 ;;
           esac
-          bash scripts/pqc-release-authenticity/build-provider.sh "${mode[@]}" "$RUNNER_TEMP/pqc-source-input/openssl-3.5.10.tar.gz" "$RUNNER_TEMP/pqc-source-input/pubkeys.gpg" "$RUNNER_TEMP/pqc-build"
+          bash scripts/pqc-release-authenticity/build-provider.sh "$@" "$RUNNER_TEMP/pqc-source-input/openssl-3.5.10.tar.gz" "$RUNNER_TEMP/pqc-source-input/pubkeys.gpg" "$RUNNER_TEMP/pqc-build"
       - name: Prove both signatures and actual release content with disposable keys
         if: ${{ inputs.pqc-provider-proof != 'none' }}
         timeout-minutes: 10
@@ -741,17 +742,17 @@ jobs:
           PQC_PROVIDER_MODE: ${{ inputs.pqc-provider-proof }}
         run: |
           set -euo pipefail
+          set --
           case "$PQC_PROVIDER_MODE" in
-            bootstrap) candidate=(--provider-lock "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json") ;;
+            bootstrap) set -- --provider-lock "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json" ;;
             reproduce)
-              candidate=()
               if [[ -f "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json" ]]; then
-                candidate=(--provider-lock "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json")
+                set -- --provider-lock "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json"
               fi
               ;;
             *) exit 2 ;;
           esac
-          python3 -B scripts/test-pqc-release-authenticity.py --openssl "$RUNNER_TEMP/pqc-build/build/apps/openssl" "${candidate[@]}" --scratch "$RUNNER_TEMP/pqc-secretless" 2>&1 | tee "$RUNNER_TEMP/pqc-build/secretless-test.log"
+          python3 -B scripts/test-pqc-release-authenticity.py --openssl "$RUNNER_TEMP/pqc-build/build/apps/openssl" "$@" --scratch "$RUNNER_TEMP/pqc-secretless" 2>&1 | tee "$RUNNER_TEMP/pqc-build/secretless-test.log"
       - name: Retain exact public provider outputs
         if: ${{ always() && inputs.pqc-provider-proof != 'none' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

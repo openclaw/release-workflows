@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, chmodSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,6 +28,32 @@ test('provider bootstrap is a separate credential-free manual CI route',()=>{
   assert.match(step(v2,'provider-build','Acquire exact public source and reproduce qualified provider').run,/build-provider\.sh" --acquire-inputs/);
   const proof=step(ci,'pqc-qualification-native-arm64','Prove both signatures and actual release content with disposable keys').run;assert.match(proof,/--provider-lock/);assert.match(proof,/test-pqc-release-authenticity\.py --openssl/);
   const upload=step(ci,'pqc-qualification-native-arm64','Retain exact public provider outputs');assert.doesNotMatch(upload.with.path,/pqc-secretless|\.pem/);assert.match(upload.with.path,/build-receipt\.json/);assert.match(upload.with.path,/provider-lock\.candidate\.json/);
+});
+
+test('provider CI passes optional arguments on the native Bash',()=>{
+  const ci=loadWorkflow('ci.yml'),job='pqc-qualification-native-arm64';
+  const build=step(ci,job,'Build the selected credential-free provider proof').run;
+  const proof=step(ci,job,'Prove both signatures and actual release content with disposable keys').run;
+  for(const [kind,mode,candidate] of [['build','bootstrap',false],['build','reproduce',false],['proof','bootstrap',true],['proof','reproduce',true],['proof','reproduce',false],['build','invalid',false],['proof','invalid',false]]){
+    const dir=mkdtempSync(path.join(tmpdir(),'pqc-provider-args '));
+    try{
+      const runner=path.join(dir,'runner temp'),capture=path.join(dir,'argv');
+      mkdirSync(path.join(dir,'scripts/pqc-release-authenticity'),{recursive:true});
+      mkdirSync(path.join(dir,'bin'));mkdirSync(path.join(runner,'pqc-build'),{recursive:true});
+      const recorder='#!/bin/bash\nset -euo pipefail\nprintf \'%s\\0\' "$@" > "$PQC_CAPTURE"\n';
+      writeFileSync(path.join(dir,'scripts/pqc-release-authenticity/build-provider.sh'),recorder);
+      writeFileSync(path.join(dir,'bin/python3'),recorder,{mode:0o700});
+      const lock=path.join(runner,'pqc-build/provider-lock.candidate.json');
+      if(candidate)writeFileSync(lock,'{}\n');
+      const result=spawnSync('/bin/bash',['--noprofile','--norc','-c',kind==='build'?build:proof],{cwd:dir,encoding:'utf8',timeout:10000,env:{...process.env,PATH:path.join(dir,'bin')+':/usr/bin:/bin',BASH_ENV:'/dev/null',ENV:'/dev/null',RUNNER_TEMP:runner,PQC_PROVIDER_MODE:mode,PQC_CAPTURE:capture}});
+      assert.ifError(result.error);
+      if(mode==='invalid'){assert.equal(result.status,2);assert.throws(()=>readFileSync(capture),{code:'ENOENT'});continue;}
+      assert.equal(result.status,0,result.stderr);
+      const actual=readFileSync(capture,'utf8').split('\0');assert.equal(actual.pop(),'');
+      const expected=kind==='build'?[...(mode==='bootstrap'?['--bootstrap']:[]),path.join(runner,'pqc-source-input/openssl-3.5.10.tar.gz'),path.join(runner,'pqc-source-input/pubkeys.gpg'),path.join(runner,'pqc-build')]:['-B','scripts/test-pqc-release-authenticity.py','--openssl',path.join(runner,'pqc-build/build/apps/openssl'),...(candidate?['--provider-lock',lock]:[]),'--scratch',path.join(runner,'pqc-secretless')];
+      assert.deepEqual(actual,expected,kind+' '+mode+' candidate='+candidate);
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  }
 });
 
 test('v2 remains opt-in and preserves native release boundaries',()=>{
