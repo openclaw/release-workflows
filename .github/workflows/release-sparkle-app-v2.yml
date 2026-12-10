@@ -35,7 +35,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -731,7 +731,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -824,35 +824,7 @@ jobs:
     - name: Acquire exact public source and reproduce qualified provider
       run: |
         set -euo pipefail
-        python3 - <<'PYCODE'
-        import hashlib,json,os,pathlib,subprocess,urllib.request
-        p=pathlib.Path(os.environ['RUNNER_TEMP'],'pqc-tools');l=json.loads((p/'provider-lock.json').read_text());b=l['build'];q=l['qualification'];t=b['toolchain']
-        assert b['status']==q['status']=='qualified','provider qualification pending'
-        root=pathlib.Path(os.environ['RUNNER_TEMP'],'pqc-source-input');root.mkdir(mode=0o700)
-        class Redirect(urllib.request.HTTPRedirectHandler):
-         def redirect_request(self,req,fp,code,msg,headers,newurl):
-          from urllib.parse import urlparse
-          u=urlparse(newurl)
-          assert u.scheme=='https' and not u.username and not u.password and u.hostname in ('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','openssl-library.org'),'unexpected source redirect'
-          return super().redirect_request(req,fp,code,msg,headers,newurl)
-        op=urllib.request.build_opener(Redirect)
-        def get(url,name,size,digest):
-         dest=root/name;h=hashlib.sha256();n=0
-         with op.open(urllib.request.Request(url,headers={'User-Agent':'release-workflows-pqc-source/1'}),timeout=120)as r,dest.open('xb')as f:
-          assert r.status==200
-          while True:
-           x=r.read(1048576)
-           if not x:break
-           n+=len(x);assert n<=size;h.update(x);f.write(x)
-         assert n==size and h.hexdigest()==digest,'official source identity'
-        for kind,suffix in (('archive',''),('signature','.asc')):
-         a=l['source'][kind];get(a['browser_download_url'],'openssl-3.5.10.tar.gz'+suffix,a['size'],a['digest'].split(':')[1])
-        get(l['source']['publicKeysURL'],'pubkeys.asc',l['source']['publicKeysBytes'],l['source']['publicKeysSha256'])
-        gpg=t['gpg'];assert hashlib.sha256(pathlib.Path(gpg['path']).read_bytes()).hexdigest()==gpg['sha256']
-        (root/'gnupg').mkdir(mode=0o700)
-        subprocess.run([gpg['path'],'--no-options','--homedir',str(root/'gnupg'),'--batch','--yes','--dearmor','--output',str(root/'pubkeys.gpg'),str(root/'pubkeys.asc')],check=True,stdin=subprocess.DEVNULL,timeout=120,env={'PATH':'/usr/bin:/bin','HOME':str(root),'GNUPGHOME':str(root/'gnupg')})
-        assert hashlib.sha256((root/'pubkeys.gpg').read_bytes()).hexdigest()==l['source']['publicKeyringSha256']
-        PYCODE
+        bash "$RUNNER_TEMP/pqc-tools/build-provider.sh" --acquire-inputs "$RUNNER_TEMP/pqc-source-input"
         bash "$RUNNER_TEMP/pqc-tools/build-provider.sh" "$RUNNER_TEMP/pqc-source-input/openssl-3.5.10.tar.gz" "$RUNNER_TEMP/pqc-source-input/pubkeys.gpg" "$RUNNER_TEMP/pqc-build"
         mkdir "$RUNNER_TEMP/pqc-provider-upload"
         cp "$RUNNER_TEMP/pqc-build/build/apps/openssl" "$RUNNER_TEMP/pqc-provider-upload/openssl"
@@ -1256,7 +1228,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -2124,7 +2096,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -2850,7 +2822,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -3057,7 +3029,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -3279,7 +3251,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -4632,7 +4604,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});
@@ -4954,7 +4926,7 @@ jobs:
         script: |
           // BEGIN PQC-SOURCE-BOOTSTRAP
           const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
-          const files=[{"name":"release.py","bytes":47689,"sha256":"2ac34556e9444f5ed206e2fb73b688c81c709828bc60f04175967b955fd9eda1","gitBlob":"e7814c97960c8ce65acad3a66c2e150ddfd33387"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":2406,"sha256":"3d7741aa4d8afb88de9fdd773411145c2e43b2dddef1742068cec6055b6e8a0c","gitBlob":"c8d84a4883320d198e09989876a9ec0a05e843d7"},{"name":"build-provider.sh","bytes":5888,"sha256":"ff45a71b5e660015cb9b9036f5fd535be728717fabd741dccf9b1589e0e96e3e","gitBlob":"ea50ca2609d1df03ee2f932e0b64c936704e0705"}];
+          const files=[{"name":"release.py","bytes":55650,"sha256":"f347d747d1a61d94a53a200a85743e04eff696ce360aa9cc3bf61671effbef77","gitBlob":"bbfc3f056cd2762906449640a82e0cada9a3b166"},{"name":"policy.json","bytes":4784,"sha256":"74f1f1782a28a6d23cf9ec1d8dbac0c1207ce4bc10c4af1c3dce3ac7647c0651","gitBlob":"fd3bcbdea952353bfe545dfbf2413f3c81e9c090"},{"name":"provider-lock.json","bytes":4476,"sha256":"d7be4c2db0d5b9cf4f69f2782399c7992ef3c116a226d22a9003086d06fa18a6","gitBlob":"b0d93f240141952184ff98c45c23fee057d036aa"},{"name":"build-provider.sh","bytes":8198,"sha256":"4cbfaf569acb2c64e650d27d82ebea7dcba1c0f624f6b15795fdb3a6282883c6","gitBlob":"a1609f9b98b961a4a1d19d683c6a98bdef87effc"}];
           const check=(ok,message)=>{if(!ok)throw new Error(message);};
           const hash=(algorithm,bytes)=>crypto.createHash(algorithm).update(bytes).digest('hex');
           const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:context.runId});

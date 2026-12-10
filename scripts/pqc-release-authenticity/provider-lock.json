@@ -1,9 +1,11 @@
 {
   "acceptedSigningLocks": [],
   "build": {
+    "deploymentTarget": "15.0",
     "makeJobs": 4,
     "maximumArchiveBytes": 67108864,
     "maximumBuildBytes": 4294967296,
+    "maximumLogBytes": 67108864,
     "maximumSeconds": 3600,
     "maximumSourceBytes": 805306368,
     "maximumSourceFiles": 12000,
@@ -16,22 +18,71 @@
     ],
     "reproducibility": {
       "buildPath": null,
-      "prefix": null,
-      "sourceDateEpoch": null,
+      "prefix": "/opt/openclaw/pqc-openssl-3.5.10",
+      "sourceDateEpoch": 1796135111,
       "sourcePath": null
     },
-    "status": "pending",
+    "sourceRegularBytes": 131483207,
+    "sourceRegularFiles": 5785,
+    "status": "ready",
     "target": "darwin64-arm64",
-    "toolchain": {}
+    "toolchain": {
+      "cc": {
+        "bytes": 124676976,
+        "path": "/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "sha256": "06e3d64f541c65a93acd176690bdaae13a3d7db092c8b98b392d4c6d0d03f176"
+      },
+      "developerDir": "/Applications/Xcode_27.1.app/Contents/Developer",
+      "gpg": {
+        "bytes": 1110064,
+        "path": "/opt/homebrew/Cellar/gnupg/2.5.24_1/bin/gpg",
+        "sha256": "21cb9adcad96b7be404014ff6e9fb837160a2135455c217dec9efe196cf0661a"
+      },
+      "gpgv": {
+        "bytes": 557232,
+        "path": "/opt/homebrew/Cellar/gnupg/2.5.24_1/bin/gpgv",
+        "sha256": "463e36f6f62b7f489e2f80cf9c1019560ce76e48809d6fef49c9f44ea35147c0"
+      },
+      "make": {
+        "bytes": 200560,
+        "path": "/usr/bin/make",
+        "sha256": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2"
+      },
+      "perl": {
+        "bytes": 167184,
+        "path": "/usr/bin/perl",
+        "sha256": "85e5621137742a37be052f58800372b2005f91f609ad55019832214b5d9e61bc"
+      },
+      "sdkSettings": {
+        "bytes": 7948,
+        "path": "/Applications/Xcode_27.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json",
+        "sha256": "7b93ad7e534cc4b31c6a4e39d19b5e0288acf2168c2649479a796d1cb51939fb"
+      },
+      "sdkroot": "/Applications/Xcode_27.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
+    }
   },
   "provider": "OpenSSL",
   "providerName": "default",
   "qualification": {
     "binarySha256": null,
+    "bootstrapObservation": {
+      "imageOS": "macos27",
+      "imageVersion": "20261123.0387.2",
+      "repository": "openclaw/release-workflows",
+      "runAttempt": 1,
+      "runId": 48469831963,
+      "sdkVersion": "27.0",
+      "sourceSha": "72c60d785008210bdbb1093284e39c7e140b104b",
+      "xcodeVersion": "Xcode 27.1\nBuild version 27A9275"
+    },
     "buildReceiptSha256": null,
     "delivery": "reproducible-source-build-and-same-run-artifact",
     "libcryptoSha256": null,
-    "platform": {},
+    "platform": {
+      "machine": "arm64",
+      "system": "Darwin",
+      "version": "27.0.1"
+    },
     "status": "pending"
   },
   "schemaVersion": 1,

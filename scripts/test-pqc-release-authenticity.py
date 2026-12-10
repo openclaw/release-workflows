@@ -15,6 +15,7 @@ import struct
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import warnings
 import zipfile
 import zlib
@@ -22,7 +23,8 @@ import zlib
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('pqc_release',ROOT/'pqc-release-authenticity/release.py')
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
-args=argparse.ArgumentParser();args.add_argument('--openssl');args.add_argument('--scratch');args.add_argument('--public-fixtures');OPTIONS,REST=args.parse_known_args()
+args=argparse.ArgumentParser();args.add_argument('--openssl');args.add_argument('--provider-lock');args.add_argument('--scratch');args.add_argument('--public-fixtures');OPTIONS,REST=args.parse_known_args()
+if OPTIONS.provider_lock and not OPTIONS.openssl:args.error('--provider-lock requires --openssl')
 
 def rejected(call):
     try:call()
@@ -159,18 +161,62 @@ class TransportTests(unittest.TestCase):
         for value in ('0','-1','201x','0201','9007199254740992'):rejected(lambda:r.artifact_identity(data,'package',value,name,digest,e))
         bad=copy.deepcopy(run);bad['referenced_workflows'][0]['path']=r.CALLEE+'@main';rejected(lambda:r.artifact_producer(identity,bad,jobs,e));rejected(lambda:r.artifact_producer(identity,run,jobs*2,e));badjobs=copy.deepcopy(jobs);badjobs[0]['conclusion']='failure';rejected(lambda:r.artifact_producer(identity,run,badjobs,e))
         self.assertEqual(set(r.transport_spec('raw',e)[2]),{'app.zip','cli.tar.gz','build-toolchain.json'});self.assertIn('LICENSE',r.transport_spec('inputs',e)[2]);e['CLI_BUILD_SCRIPT']='';self.assertNotIn('LICENSE',r.transport_spec('inputs',e)[2])
-    def test_pending_backend_fails_closed(self):
-        if r.ARTIFACT_TRANSPORT['status']=='pending':
+    def test_observed_host_policy_and_credential_boundary(self):
+        host='productionresultssa3.blob.core.windows.net';self.assertEqual(r.transport_qualification(),[host]);self.assertFalse(r.ARTIFACT_TRANSPORT['strictCollectorComplete'])
+        calls=[]
+        class Connection:
+            def __init__(self,hostname,*args,**kwargs):self.hostname=hostname
+            def request(self,method,path,headers):calls.append((self.hostname,method,path,headers))
+            def getresponse(self):return object()
+            def close(self):pass
+        with mock.patch.object(r.http.client,'HTTPSConnection',Connection):
+            client=r.ArtifactHTTP('synthetic-token',[host]);client.response('https://api.github.com/repos/openclaw/Peekaboo/actions/artifacts/1/zip');client.response('https://'+host+'/public?opaque=fixture')
+            for url in('http://'+host+'/a','https://unobserved.blob.core.windows.net/a','https://'+host+':443/a','https://user@'+host+'/a','https://'+host+'/a#fragment'):
+                rejected(lambda:client.response(url))
+        self.assertEqual(len(calls),2);self.assertEqual(calls[0][3]['Authorization'],'Bearer synthetic-token');self.assertNotIn('Authorization',calls[1][3]);self.assertEqual(calls[1][3]['Accept-Encoding'],'identity')
+        with mock.patch.dict(r.ARTIFACT_TRANSPORT,{'status':'pending'}):
             with self.assertRaisesRegex(ValueError,'qualification pending'):r.transport_qualification()
+
+class ProviderBootstrapTests(unittest.TestCase):
+    def test_exact_source_acquisition_plan(self):
+        lock=json.loads((r.HERE/'provider-lock.json').read_text());plan=r.provider_source_requests(lock);self.assertEqual(len(plan),3);self.assertEqual(plan[0][2],53337293)
+        for field,value in(('browser_download_url','https://example.invalid/source'),('size',67108865),('digest','sha256:'+'0'*64)):
+            bad=copy.deepcopy(lock);bad['source']['archive'][field]=value;rejected(lambda:r.provider_source_requests(bad))
+    def test_bootstrap_is_distinct_from_release_use(self):
+        lock=json.loads((r.HERE/'provider-lock.json').read_text());lock['build']['status']='ready';lock['build']['reproducibility'].update(sourcePath=None,buildPath=None);lock['qualification'].update(status='pending',binarySha256=None,libcryptoSha256=None,buildReceiptSha256=None);out='/tmp/pqc-provider-plan';current=lock['qualification']['platform'];plan=r.provider_build_plan(lock,True,current,out)
+        self.assertEqual(plan['paths'],dict(sourcePath=out+'/source',buildPath=out+'/build'));self.assertEqual(plan['environment']['MACOSX_DEPLOYMENT_TARGET'],'15.0');self.assertEqual(plan['environment']['CC'],lock['build']['toolchain']['cc']['path'])
+        rejected(lambda:r.provider_build_plan(lock,False,current,out));rejected(lambda:r.Provider('/does/not/exist'))
+        bad=copy.deepcopy(lock);bad['qualification']['binarySha256']='a'*64;rejected(lambda:r.provider_build_plan(bad,True,current,out))
+        bad=copy.deepcopy(lock);bad['build']['deploymentTarget']='27.0';rejected(lambda:r.provider_build_plan(bad,True,current,out))
+        bad=copy.deepcopy(lock);bad['build']['options'].append('shared');rejected(lambda:r.provider_build_plan(bad,True,current,out))
+        rejected(lambda:r.provider_build_plan(lock,True,{**current,'machine':'x86_64'},out))
+        qualified=copy.deepcopy(lock);qualified['build']['status']='qualified';qualified['build']['reproducibility'].update(plan['paths']);qualified['qualification'].update(status='qualified',binarySha256='a'*64,libcryptoSha256='b'*64,buildReceiptSha256='c'*64)
+        r.provider_build_plan(qualified,False,current,out);rejected(lambda:r.provider_build_plan(qualified,True,current,out));rejected(lambda:r.provider_build_plan(qualified,False,current,out+'-other'))
+    def test_macho_deployment_and_linkage_parser(self):
+        def image(minimum=0x000f0000,cpu=0x0100000c,library=b'/usr/lib/libSystem.B.dylib',duplicate=False):
+            version=struct.pack('<6I',0x32,24,1,minimum,0x001b0000,0);name=library+b'\0';size=(24+len(name)+7)&~7;dylib=struct.pack('<6I',0xc,size,24,0,0,0)+name+b'\0'*(size-24-len(name));commands=version*(2 if duplicate else 1)+dylib
+            return struct.pack('<8I',0xfeedfacf,cpu,0,2,3 if duplicate else 2,len(commands),0,0)+commands
+        with tempfile.TemporaryDirectory()as td:
+            p=Path(td)/'binary';p.write_bytes(image());self.assertEqual(r.provider_macho(p)['minimumSystemVersion'],'15.0.0')
+            for body in(image(minimum=0x00100000),image(cpu=0x01000007),image(library=b'/tmp/hostile.dylib'),image(duplicate=True),image()[:-1]):
+                p.write_bytes(body);rejected(lambda:r.provider_macho(p))
 
 @unittest.skipUnless(OPTIONS.openssl,'genuine provider explicitly required')
 class RealProviderTests(unittest.TestCase):
     def test_both_algorithms_and_actual_content(self):
-        provider=r.Provider(str(Path(OPTIONS.openssl).resolve()))
         parent=Path(OPTIONS.scratch).resolve()if OPTIONS.scratch else None
         if parent:parent.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='pqc-secretless-',dir=parent)as td:
-            d=Path(td);keys=[];public=copy.deepcopy(r.policy())
+            d=Path(td);keys=[];public=copy.deepcopy(r.policy());original_here=r.HERE
+            if OPTIONS.provider_lock:
+                raw=Path(OPTIONS.provider_lock).read_bytes();candidate=json.loads(raw);base=json.loads((r.HERE/'provider-lock.json').read_bytes());expected=copy.deepcopy(base)
+                expected['build']['status']='qualified';expected['build']['reproducibility'].update({k:candidate['build']['reproducibility'][k]for k in('sourcePath','buildPath')})
+                expected['qualification'].update({k:candidate['qualification'][k]for k in('status','binarySha256','libcryptoSha256','buildReceiptSha256')})
+                self.assertEqual(candidate,expected,'candidate changes only actual qualification outputs')
+                output=str(Path(candidate['build']['reproducibility']['buildPath']).parent);r.provider_build_plan(candidate,False,dict(system=r.platform.system(),machine=r.platform.machine(),version=r.platform.mac_ver()[0]),output)
+                controls=d/'provider-controls';controls.mkdir();(controls/'provider-lock.json').write_bytes(raw);(controls/'policy.json').write_bytes((r.HERE/'policy.json').read_bytes());r.HERE=controls
+            try:provider=r.Provider(str(Path(OPTIONS.openssl).resolve()))
+            finally:r.HERE=original_here
             for k,alg in zip(public['keys'],r.ALGORITHMS):
                 key=d/('ml.pem'if alg==r.ML else 'ec.pem')
                 command=['genpkey','-provider','default','-algorithm','ML-DSA-87']if alg==r.ML else ['genpkey','-provider','default','-algorithm','EC','-pkeyopt','ec_paramgen_curve:P-384']
@@ -180,16 +226,27 @@ class RealProviderTests(unittest.TestCase):
                 rejected(lambda:provider.verify(alg,der,message+b'!',sig));bad=bytearray(sig);bad[-1]^=1;rejected(lambda:provider.verify(alg,der,message,bytes(bad)))
             # A test-local public-policy binding permits genuine synthetic signatures;
             # the production file/constant and actual custody public identities stay unchanged.
-            previous=(r.HERE,r.POLICY_SHA256);policyraw=r.canonical(public);(d/'policy.json').write_bytes(policyraw);(d/'provider-lock.json').write_bytes((r.HERE/'provider-lock.json').read_bytes());r.HERE=d;r.POLICY_SHA256=r.sha(policyraw)
+            previous=(r.HERE,r.POLICY_SHA256);policyraw=r.canonical(public);(d/'policy.json').write_bytes(policyraw);(d/'provider-lock.json').write_bytes(provider.lockraw);r.HERE=d;r.POLICY_SHA256=r.sha(policyraw)
             try:
                 r.policy();e=env();e['PQC_SIGNING_LOCK']=provider.locksha;root=d/'release-assets';root.mkdir()
                 for name in r.expected_names(e):(root/name).write_bytes(('synthetic content '+name).encode())
                 r.outer(root,e,write=True);message=r.freeze(root,e,provider);r.sign(root,e,provider,*keys);state=r.authenticate(root,e,provider)
                 self.assertEqual(state['producerRunAttempt'],1);self.assertEqual(state['verificationRunAttempt'],3)
+                # Exercise each independent role's upgraded receipt and the real
+                # publisher rehash. Native Apple/Sparkle verification remains its
+                # separate existing suite; this supplies that suite's verdict input.
+                receipts=[]
+                for role in('arm64','x86_64','runtime-audit'):
+                    statefile=d/(role+'-state.json');statefile.write_bytes(r.canonical(r.authenticate(root,e,provider)))
+                    attestation=d/(role+'-receipt.json');attestation.write_text(json.dumps(dict(schemaVersion=1,verdict='verified',verifier=role,assetInventory=(root/r.INVENTORY).read_text(),sha256sums=(root/e['CHECKSUM_FILENAME']).read_text(),releaseNotes=(root/'RELEASE-NOTES.md').read_text())))
+                    r.finish(attestation,statefile,e);receipts.append(attestation)
+                r.publish_check(root,receipts,e)
+                rejected(lambda:r.publish_check(root,receipts[:2],e))
+                changed=json.loads(receipts[0].read_text());changed['finalArtifactId']+=1;receipts[0].write_text(json.dumps(changed));rejected(lambda:r.publish_check(root,receipts,e));changed['finalArtifactId']-=1;receipts[0].write_text(json.dumps(changed))
                 before=(root/r.SIGNATURES).read_bytes();(root/e['CHECKSUM_FILENAME']).unlink();r.sign(root,e,provider,*keys);self.assertEqual(before,(root/r.SIGNATURES).read_bytes());self.assertEqual(message,(root/r.MANIFEST).read_bytes())
-                target=root/'RELEASE-NOTES.md';original=target.read_bytes();target.write_bytes(original+b'!');rejected(lambda:r.authenticate(root,e,provider));target.write_bytes(original)
+                target=root/'RELEASE-NOTES.md';original=target.read_bytes();target.write_bytes(original+b'!');rejected(lambda:r.authenticate(root,e,provider));rejected(lambda:r.publish_check(root,receipts,e));target.write_bytes(original)
                 sig=json.loads(before);sig['signatures'].pop();(root/r.SIGNATURES).write_bytes(r.canonical(sig));rejected(lambda:r.authenticate(root,e,provider));(root/r.SIGNATURES).write_bytes(before)
-                e['DRY_RUN']='true';rejected(lambda:r.authenticate(root,e,provider))
+                e['DRY_RUN']='true';rejected(lambda:r.authenticate(root,e,provider));rejected(lambda:r.publish_check(root,receipts,e))
             finally:r.HERE,r.POLICY_SHA256=previous
 
 if __name__=='__main__':unittest.main(argv=[__file__,*REST])

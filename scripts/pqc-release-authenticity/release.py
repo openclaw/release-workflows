@@ -24,6 +24,7 @@ import tarfile
 import tempfile
 import time
 import urllib.parse
+import urllib.request
 import zlib
 from pathlib import Path
 
@@ -41,9 +42,12 @@ LIMITS = dict(manifest=65536, signatures=16384, depth=8, string=4096, files=32,
               compressed=2214592512, chunk=1048576, headers=128, extended=65536,
               appcast=4194304, notes=1048576, entry=65536, signing=262144,
               state=262144, receipt=8388608)
-# Exact hosted blob destinations are filled only by the reviewed secretless
-# backend qualification. Never accept caller-supplied hosts or wildcards.
-ARTIFACT_TRANSPORT = dict(status='pending', redirectHosts=[])
+# The official run authenticated the artifact and its first redirect. Its initial
+# collector stopped before following the host; the retained ZIP was independently
+# digest-checked and consumed by this parser. Do not claim a hosted round trip.
+ARTIFACT_TRANSPORT = dict(status='observed-host',
+    redirectHosts=['productionresultssa3.blob.core.windows.net'],
+    observationRun=48469831963, observationAttempt=1, strictCollectorComplete=False)
 TRANSPORT = dict(zipOverhead=1048576, central=65536, extra=4096, members=8,
                  metadata=1048576, jobs=1000, redirects=3, attempts=5,
                  inactivitySeconds=30, attemptSeconds=600, totalSeconds=1800)
@@ -240,7 +244,7 @@ def _artifact_deadline(seconds):
         signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,old_handler)
         if old_timer[0]>0:signal.setitimer(signal.ITIMER_REAL,max(0.000001,old_timer[0]-(time.monotonic()-started)),old_timer[1])
 def transport_qualification():
-    require(ARTIFACT_TRANSPORT['status']=='qualified','artifact backend qualification pending')
+    require(ARTIFACT_TRANSPORT['status']=='observed-host','artifact backend qualification pending')
     hosts=ARTIFACT_TRANSPORT['redirectHosts'];require(type(hosts)is list and hosts and len(hosts)<=16,'artifact backend qualification pending')
     require(all(type(h)is str and re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?',h)and h!='api.github.com'and '..'not in h for h in hosts),'invalid qualified artifact host')
     return hosts
@@ -399,6 +403,72 @@ def validate_manifest(raw,env):
     for x in m['files']:
         exact(x,('name','length','sha256','sha384'));filename(x['name']);uint(x['length']);require(x['length']<=file_limit(x['name']),'manifest asset limit');hexstr(x['sha256'],64);hexstr(x['sha384'],96);names.append(x['name']);total+=x['length']
     require(names==sorted(names) and len(set(n.casefold()for n in names))==len(names) and set(names)==expected_names(env) and total<=LIMITS['total'],'manifest content identity');return m
+def provider_source_requests(lock):
+    s=lock['source'];base='https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz'
+    require(lock['version']=='3.5.10'and s['archive']['digest']=='sha256:'+SOURCE_SHA256,'provider source pin')
+    result=[]
+    for kind,suffix in(('archive',''),('signature','.asc')):
+        x=s[kind];require(x['browser_download_url']==base+suffix and 0<x['size']<=67108864,'official source URL/size');result.append((x['browser_download_url'],'openssl-3.5.10.tar.gz'+suffix,x['size'],hexstr(x['digest'].removeprefix('sha256:'),64)))
+    require(s['publicKeysURL']=='https://openssl-library.org/source/pubkeys.asc'and 0<s['publicKeysBytes']<=1048576,'official public-key URL/size');result.append((s['publicKeysURL'],'pubkeys.asc',s['publicKeysBytes'],hexstr(s['publicKeysSha256'],64)))
+    return result
+def provider_acquire(lock,output):
+    """Bounded public source acquisition; the builder separately verifies its signature."""
+    requests=provider_source_requests(lock);root=Path(output);gpg=lock['build']['toolchain']['gpg']
+    require((lock['build']['status'],lock['qualification']['status'])in(('ready','pending'),('qualified','qualified')),'provider acquisition state')
+    require(root.is_absolute()and '..'not in root.parts and root.parent.is_dir()and not root.parent.is_symlink()and not os.path.lexists(root),'exclusive source directory')
+    require(Path(gpg['path']).is_absolute()and hashes(gpg['path'],134217728)['sha256']==gpg['sha256'],'public-key tool identity');root.mkdir(mode=0o700)
+    class Redirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,req,fp,code,msg,headers,newurl):
+            u=urllib.parse.urlsplit(newurl);require(u.scheme=='https'and not u.username and not u.password and u.port is None and not u.fragment and u.hostname in('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','openssl-library.org'),'unexpected source redirect');return super().redirect_request(req,fp,code,msg,headers,newurl)
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),Redirect());receipts=[]
+    with _artifact_deadline(480):
+        for url,name,size,digest in requests:
+            dest=root/name;h=hashlib.sha256();n=0
+            with _artifact_deadline(120),opener.open(urllib.request.Request(url,headers={'User-Agent':'release-workflows-pqc-source/1','Accept-Encoding':'identity'}),timeout=120)as response,dest.open('xb')as out:
+                require(response.status==200 and response.headers.get('Content-Encoding','identity')=='identity','official source response')
+                for data in iter(lambda:response.read(1048576),b''):
+                    n+=len(data);require(n<=size,'official source length');h.update(data);out.write(data)
+            require(n==size and h.hexdigest()==digest,'official source identity');receipts.append(dict(url=url,name=name,bytes=n,sha256=digest))
+        gnupg=root/'gnupg';gnupg.mkdir(mode=0o700)
+        subprocess.run([gpg['path'],'--no-options','--homedir',str(gnupg),'--batch','--yes','--dearmor','--output',str(root/'pubkeys.gpg'),str(root/'pubkeys.asc')],check=True,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120,env={'PATH':'/usr/bin:/bin','HOME':str(root),'GNUPGHOME':str(gnupg)})
+    require(hashes(root/'pubkeys.gpg',1048576)['sha256']==lock['source']['publicKeyringSha256'],'public keyring identity');write_new(root/'source-receipt.json',canonical(dict(schemaVersion=1,requests=receipts,publicKeyringSha256=lock['source']['publicKeyringSha256'])))
+def provider_build_plan(lock,bootstrap,current_platform,output):
+    """Pure plan shared by the credential-free builder and owning tests."""
+    b=lock['build'];q=lock['qualification'];t=b['toolchain'];r=b['reproducibility'];out=Path(output)
+    require(lock['version']=='3.5.10'and lock['providerName']=='default'and lock['source']['archive']['digest']=='sha256:'+SOURCE_SHA256,'provider source pin')
+    require((b['status'],q['status'])==(('ready','pending')if bootstrap else('qualified','qualified')),'provider build/platform qualification pending')
+    require(q['platform']==current_platform,'build platform mismatch')
+    require(q['delivery']=='reproducible-source-build-and-same-run-artifact','provider delivery contract')
+    if bootstrap:require(all(q[k]is None for k in('binarySha256','libcryptoSha256','buildReceiptSha256')),'bootstrap cannot replace qualified output')
+    else:
+        for k in('binarySha256','libcryptoSha256','buildReceiptSha256'):hexstr(q[k],64)
+    require(out.is_absolute()and '..'not in out.parts,'absolute build output required')
+    require(b['target']=='darwin64-arm64'and b['deploymentTarget']=='15.0'and b['options']==['no-shared','no-module','no-tests','no-docs','no-autoload-config'],'reviewed build configuration')
+    require(type(r['sourceDateEpoch'])is int and r['sourceDateEpoch']>0,'source epoch')
+    require(Path(r['prefix']).is_absolute()and '..'not in Path(r['prefix']).parts,'reviewed install prefix')
+    paths=dict(sourcePath=str(out/'source'),buildPath=str(out/'build'))
+    require(all(r[k]is None for k in paths)if bootstrap else all(r[k]==v for k,v in paths.items()),'reviewed reproducible build paths')
+    for k in('perl','make','cc','gpg','gpgv'):
+        require(Path(t[k]['path']).is_absolute(),'reviewed tool path');hexstr(t[k]['sha256'],64)
+    require(all(Path(t[k]).is_absolute()for k in('sdkroot','developerDir')),'reviewed SDK paths')
+    return dict(paths=paths,environment={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LC_ALL':'C','TZ':'UTC','OPENSSL_CONF':'/dev/null','OPENSSL_MODULES':'/nonexistent/pqc-modules','CC':t['cc']['path'],'SDKROOT':t['sdkroot'],'DEVELOPER_DIR':t['developerDir'],'TMPDIR':str(out/'tmp'),'SOURCE_DATE_EPOCH':str(r['sourceDateEpoch']),'MACOSX_DEPLOYMENT_TARGET':b['deploymentTarget'],'CFLAGS':'-mmacosx-version-min='+b['deploymentTarget'],'LDFLAGS':'-mmacosx-version-min='+b['deploymentTarget']})
+def provider_macho(path):
+    """Read the real binary's architecture/deployment/linkage without executing it."""
+    raw=read_regular(path,134217728);require(len(raw)>=32,'Mach-O header');magic,cpu,subtype,kind,ncmds,size,flags,reserved=struct.unpack_from('<8I',raw)
+    require(magic==0xfeedfacf and cpu==0x0100000c and kind==2 and ncmds<=4096 and size<=1048576 and 32+size<=len(raw),'arm64 executable required');pos=32;end=32+size;versions=[];dylibs=[]
+    for _ in range(ncmds):
+        require(pos+8<=end,'truncated load command');cmd,n=struct.unpack_from('<II',raw,pos);require(n>=8 and n%4==0 and pos+n<=end,'load command bounds');body=raw[pos:pos+n]
+        if cmd==0x32:
+            require(n>=24,'build-version command');plat,minimum,sdk,tools=struct.unpack_from('<4I',body,8);require(plat==1 and n==24+tools*8,'macOS build-version command');versions.append((minimum,sdk))
+        elif cmd==0x24:
+            require(n==16,'minimum-version command');versions.append(struct.unpack_from('<II',body,8))
+        elif cmd in(0xc,0x80000018,0x8000001f,0x20,0x80000023):
+            require(n>=24,'dylib command');offset=struct.unpack_from('<I',body,8)[0];require(24<=offset<n and b'\0'in body[offset:],'dylib path');dylibs.append(body[offset:].split(b'\0',1)[0].decode('ascii'))
+        pos+=n
+    require(pos==end and len(versions)==1 and versions[0][0]<=0x000f0000 and versions[0][1]>=versions[0][0],'macOS15 deployment target')
+    require(dylibs==['/usr/lib/libSystem.B.dylib'],'unexpected provider dynamic linkage')
+    def version(n):return '%d.%d.%d'%(n>>16,(n>>8)&255,n&255)
+    return dict(architecture='arm64',minimumSystemVersion=version(versions[0][0]),sdk=version(versions[0][1]),dylibs=dylibs)
 class Provider:
     def __init__(self,binary):
         self.lockraw=read_regular(HERE/'provider-lock.json',65536);self.lock=json.loads(self.lockraw);self.locksha=sha(self.lockraw);q=self.lock['qualification']

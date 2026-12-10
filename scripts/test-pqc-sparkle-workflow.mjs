@@ -14,6 +14,21 @@ const call=v2.on?.workflow_call??v2.true.workflow_call;
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
+test('provider bootstrap is a separate credential-free manual CI route',()=>{
+  const ci=loadWorkflow('ci.yml'),dispatch=(ci.on??ci.true).workflow_dispatch.inputs;
+  assert.deepEqual(dispatch['pqc-provider-proof'].options,['none','bootstrap','reproduce']);
+  for(const name of ['validate','action-integration','swift-keychain-lifecycle','macos-architecture','homebrew-preflight-integration'])assert.match(ci.jobs[name].if,/github.event_name != 'workflow_dispatch'/);
+  for(const name of ['pqc-qualification-fixture','pqc-qualification-transport'])assert.match(ci.jobs[name].if,/pqc-provider-proof == 'none'/);
+  const job=ci.jobs['pqc-qualification-native-arm64'];assert.equal(job['runs-on'],'xcode-27');assert.deepEqual(job.permissions,{contents:'read'});assert.equal(job.environment,undefined);assert.doesNotMatch(JSON.stringify(job),/secrets\./);
+  assert.match(job.if,/!inputs.pqc-qualification/);assert.match(job.if,/pqc-source-sha == github.sha/);assert.match(job.if,/github.repository == 'openclaw\/release-workflows'/);
+  assert.equal(job.steps.find(s=>s.id==='source-checkout').with['persist-credentials'],false);
+  const acquire=step(ci,'pqc-qualification-native-arm64','Acquire pinned public provider inputs').run;
+  assert.match(acquire,/build-provider\.sh --acquire-inputs/);
+  assert.match(step(v2,'provider-build','Acquire exact public source and reproduce qualified provider').run,/build-provider\.sh" --acquire-inputs/);
+  const proof=step(ci,'pqc-qualification-native-arm64','Prove both signatures and actual release content with disposable keys').run;assert.match(proof,/--provider-lock/);assert.match(proof,/test-pqc-release-authenticity\.py --openssl/);
+  const upload=step(ci,'pqc-qualification-native-arm64','Retain exact public provider outputs');assert.doesNotMatch(upload.with.path,/pqc-secretless|\.pem/);assert.match(upload.with.path,/build-receipt\.json/);assert.match(upload.with.path,/provider-lock\.candidate\.json/);
+});
+
 test('v2 remains opt-in and preserves native release boundaries',()=>{
   assert.equal(v2.permissions&&Object.keys(v2.permissions).length,0);
   assert.deepEqual(v2.jobs.verify.strategy,v1.jobs.verify.strategy);
