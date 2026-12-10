@@ -411,11 +411,24 @@ def provider_source_requests(lock):
         x=s[kind];require(x['browser_download_url']==base+suffix and 0<x['size']<=67108864,'official source URL/size');result.append((x['browser_download_url'],'openssl-3.5.10.tar.gz'+suffix,x['size'],hexstr(x['digest'].removeprefix('sha256:'),64)))
     require(s['publicKeysURL']=='https://openssl-library.org/source/pubkeys.asc'and 0<s['publicKeysBytes']<=1048576,'official public-key URL/size');result.append((s['publicKeysURL'],'pubkeys.asc',s['publicKeysBytes'],hexstr(s['publicKeysSha256'],64)))
     return result
+def provider_resource_guard(output):
+    """Observe real available space before the bounded provider stage writes."""
+    root=Path(output);required=5368709120
+    require(root.is_absolute()and '..'not in root.parts and not os.path.lexists(root),'exclusive provider output')
+    fd=os.open(root.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        before=os.fstat(fd);require(stat.S_ISDIR(before.st_mode)and before.st_uid==os.geteuid(),'provider resource directory owner')
+        space=os.fstatvfs(fd);available=space.f_bavail*space.f_frsize
+        require(available>=required,'provider requires 5 GiB available space')
+        after=root.parent.stat(follow_symlinks=False);require((before.st_dev,before.st_ino)==(after.st_dev,after.st_ino),'provider resource directory replaced')
+        return dict(directory=str(root.parent),device=before.st_dev,inode=before.st_ino,availableBytes=available,requiredBytes=required)
+    finally:os.close(fd)
 def provider_acquire(lock,output):
     """Bounded public source acquisition; the builder separately verifies its signature."""
     requests=provider_source_requests(lock);root=Path(output);gpg=lock['build']['toolchain']['gpg']
     require((lock['build']['status'],lock['qualification']['status'])in(('ready','pending'),('built','reproduction-pending'),('qualified','qualified')),'provider acquisition state')
     require(root.is_absolute()and '..'not in root.parts and root.parent.is_dir()and not root.parent.is_symlink()and not os.path.lexists(root),'exclusive source directory')
+    resource=provider_resource_guard(output)
     require(Path(gpg['path']).is_absolute()and hashes(gpg['path'],134217728)['sha256']==gpg['sha256'],'public-key tool identity');root.mkdir(mode=0o700)
     class Redirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,req,fp,code,msg,headers,newurl):
@@ -431,7 +444,7 @@ def provider_acquire(lock,output):
             require(n==size and h.hexdigest()==digest,'official source identity');receipts.append(dict(url=url,name=name,bytes=n,sha256=digest))
         gnupg=root/'gnupg';gnupg.mkdir(mode=0o700)
         subprocess.run([gpg['path'],'--no-options','--homedir',str(gnupg),'--batch','--yes','--dearmor','--output',str(root/'pubkeys.gpg'),str(root/'pubkeys.asc')],check=True,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120,env={'PATH':'/usr/bin:/bin','HOME':str(root),'GNUPGHOME':str(gnupg)})
-    require(hashes(root/'pubkeys.gpg',1048576)['sha256']==lock['source']['publicKeyringSha256'],'public keyring identity');write_new(root/'source-receipt.json',canonical(dict(schemaVersion=1,requests=receipts,publicKeyringSha256=lock['source']['publicKeyringSha256'])))
+    require(hashes(root/'pubkeys.gpg',1048576)['sha256']==lock['source']['publicKeyringSha256'],'public keyring identity');write_new(root/'source-receipt.json',canonical(dict(schemaVersion=1,requests=receipts,publicKeyringSha256=lock['source']['publicKeyringSha256'],resourceObservation=resource)))
 def provider_build_plan(lock,bootstrap,current_platform,output):
     """Pure plan shared by the credential-free builder and owning tests."""
     b=lock['build'];q=lock['qualification'];t=b['toolchain'];r=b['reproducibility'];out=Path(output)

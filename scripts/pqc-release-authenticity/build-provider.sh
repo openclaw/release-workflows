@@ -19,7 +19,7 @@ exec /usr/bin/python3 -B - <<'PY'
 import copy,hashlib,importlib.util,json,os,pathlib,platform,signal,stat,subprocess,tarfile,time
 e=os.environ;tools=pathlib.Path(e['PQC_TOOL_DIR']);raw=(tools/'provider-lock.json').read_bytes();lock=json.loads(raw);b=lock['build'];q=lock['qualification']
 spec=importlib.util.spec_from_file_location('pqc_release',tools/'release.py');release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
-bootstrap=e['PQC_BUILD_BOOTSTRAP']=='true';current=dict(system=platform.system(),machine=platform.machine(),version=platform.mac_ver()[0]);plan=release.provider_build_plan(lock,bootstrap,current,e['PQC_BUILD_OUTPUT'])
+bootstrap=e['PQC_BUILD_BOOTSTRAP']=='true';current=dict(system=platform.system(),machine=platform.machine(),version=platform.mac_ver()[0]);plan=release.provider_build_plan(lock,bootstrap,current,e['PQC_BUILD_OUTPUT']);resource=release.provider_resource_guard(e['PQC_BUILD_OUTPUT'])
 def require(x,m):
     if not x:raise SystemExit(m)
 def sha(p):
@@ -83,7 +83,7 @@ call([str(binary),'version','-a'],build);version=(out/('command-%02d.log'%(len(c
 call([str(binary),'list','-providers','-verbose'],build);providers=(out/('command-%02d.log'%(len(commands)-1))).read_text()
 call([str(binary),'list','-signature-algorithms'],build);algorithms=(out/('command-%02d.log'%(len(commands)-1))).read_text()
 require(version.startswith('OpenSSL 3.5.10 ')and 'default'in providers and 'ML-DSA-87'in algorithms and 'ECDSA'in algorithms,'selected provider capability')
-receipt=dict(schemaVersion=1,mode='bootstrap'if bootstrap else'reproduction',providerLockSha256=hashlib.sha256(raw).hexdigest(),sourceArchiveSha256=sha(archive),sourceFiles=count,sourceBytes=total,binarySha256=binary_hash,libcryptoSha256=libcrypto_hash,platform=current,linkage=linkage,configuration=dict(configdataSha256=sha(build/'configdata.pm'),makefileSha256=sha(build/'Makefile'),toolchain=t,environment=env,paths=plan['paths']),commands=commands)
+receipt=dict(schemaVersion=1,mode='bootstrap'if bootstrap else'reproduction',providerLockSha256=hashlib.sha256(raw).hexdigest(),sourceArchiveSha256=sha(archive),sourceFiles=count,sourceBytes=total,binarySha256=binary_hash,libcryptoSha256=libcrypto_hash,platform=current,linkage=linkage,resourceObservation=resource,configuration=dict(configdataSha256=sha(build/'configdata.pm'),makefileSha256=sha(build/'Makefile'),toolchain=t,environment=env,paths=plan['paths']),commands=commands)
 (out/'build-receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 if bootstrap or q['status']=='reproduction-pending':
     candidate=copy.deepcopy(lock);candidate['build']['status']='qualified';candidate['build']['reproducibility'].update(plan['paths']);candidate['qualification'].update(status='qualified',binarySha256=binary_hash,libcryptoSha256=libcrypto_hash,buildReceiptSha256=sha(out/'build-receipt.json'))

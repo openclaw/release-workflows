@@ -190,6 +190,17 @@ class TransportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'qualification pending'):r.transport_qualification()
 
 class ProviderBootstrapTests(unittest.TestCase):
+    def test_actual_resource_boundary_precedes_acquisition(self):
+        required=5368709120
+        with tempfile.TemporaryDirectory()as td:
+            parent=Path(td).resolve();out=parent/'provider';s=parent.stat();lock=json.loads((r.HERE/'provider-lock.json').read_text())
+            def space(n):return mock.Mock(f_bavail=n//4096,f_frsize=4096)
+            with mock.patch.object(r.os,'fstatvfs',return_value=space(required))as observed:
+                receipt=r.provider_resource_guard(out);self.assertEqual(receipt,dict(directory=str(parent),device=s.st_dev,inode=s.st_ino,availableBytes=required,requiredBytes=required));observed.assert_called_once();self.assertFalse(out.exists())
+            with mock.patch.object(r.os,'fstatvfs',return_value=space(required-4096)),mock.patch.object(r.urllib.request,'build_opener')as network:
+                with self.assertRaisesRegex(ValueError,'5 GiB available'):r.provider_acquire(lock,out)
+                network.assert_not_called();self.assertFalse(out.exists())
+            out.mkdir();rejected(lambda:r.provider_resource_guard(out));out.rmdir();link=parent/'alias';link.symlink_to(parent,target_is_directory=True);rejected(lambda:r.provider_resource_guard(link/'provider'))
     def test_exact_source_acquisition_plan(self):
         lock=json.loads((r.HERE/'provider-lock.json').read_text());plan=r.provider_source_requests(lock);self.assertEqual(len(plan),3);self.assertEqual(plan[0][2],53337293)
         for field,value in(('browser_download_url','https://example.invalid/source'),('size',67108865),('digest','sha256:'+'0'*64)):
