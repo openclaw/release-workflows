@@ -87,6 +87,23 @@ test('provider path is bound only where the runner context is available',()=>{
   for(const job of ['pqc-sign','verify'])assert.match(step(v2,job,'Check complete same-run provider identity').run,/provider-check --openssl "\$RUNNER_TEMP\/pqc-provider\/openssl"/);
 });
 
+test('v2 uses only the bounded release payload reader while v1 retains its reader',()=>{
+  for(const job of Object.values(v2.jobs)){
+    assert.doesNotMatch(JSON.stringify(job),/payload\.py/);
+    assert.ok(!job.steps.some(s=>s.name==='Prepare safe release transport reader'));
+  }
+  for(const job of ['draft','verify','closeout']){
+    const legacy=v1.jobs[job].steps.map(s=>s.run??'').join('\n');
+    assert.equal([...legacy.matchAll(/# BEGIN payload\.py/g)].length,1);
+    assert.match(legacy,/python3 "\$RUNNER_TEMP\/sparkle-tools\/payload\.py"/);
+    const steps=v2.jobs[job].steps;
+    const reader=steps.findIndex(s=>s.run?.includes('release.py" unpack --archive sparkle-release-assets.tar.gz --destination "$RUNNER_TEMP/sparkle-payload"'));
+    const transport=steps.findIndex(s=>s.run?.includes('release.py" artifact --kind final '));
+    const tools=steps.findIndex(s=>s.name==='Prepare complete reviewed PQ release tools');
+    assert.ok(tools>=0&&tools<transport&&transport<reader,job+' authenticates before bounded unpack');
+  }
+});
+
 test('all native roles authenticate content before archive execution and bind upgraded receipts',()=>{
   const body=step(v2,'verify','Verify inventory, Sparkle signature, sealed app, DMG, and CLI').run;
   assert.ok(body.indexOf('release.py" authenticate')<body.indexOf('tar -xzf'));

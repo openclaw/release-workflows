@@ -3128,41 +3128,6 @@ jobs:
       run: |
         set -euo pipefail
         python3 "$RUNNER_TEMP/pqc-tools/release.py" artifact --kind final --artifact-id "$PQC_ARTIFACT_ID" --artifact-name "$PQC_ARTIFACT_NAME" --artifact-digest "$PQC_ARTIFACT_DIGEST" --destination "$PQC_ARTIFACT_DESTINATION"
-    - name: Prepare safe release transport reader
-      run: |
-        set -euo pipefail
-        mkdir -p "$RUNNER_TEMP/sparkle-tools"
-        cat >"$RUNNER_TEMP/sparkle-tools/payload.py" <<'SOURCE'
-        # BEGIN payload.py
-        import re,shutil,tarfile
-        from pathlib import Path
-
-        def unpack_payload(archive,destination):
-            destination=Path(destination)
-            with tarfile.open(archive) as source:
-                members=source.getmembers(); seen=set()
-                for member in members:
-                    name=member.name.rstrip('/')
-                    if name=='release-assets' and member.isdir():continue
-                    parts=name.split('/')
-                    if len(parts)!=2 or parts[0]!='release-assets' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,254}',parts[1]) or parts[1].endswith('.') or not member.isfile():
-                        raise ValueError('unsafe release transport member')
-                    key=name.casefold()
-                    if key in seen:raise ValueError('duplicate release transport member')
-                    seen.add(key)
-                if not seen:raise ValueError('empty release transport')
-                destination.mkdir(parents=True,exist_ok=False)
-                root=destination/'release-assets';root.mkdir()
-                # Never let tar extract paths, links, devices, or metadata on our behalf.
-                for member in members:
-                    if member.isfile():
-                        with source.extractfile(member) as src,(root/member.name.split('/')[1]).open('xb') as dst:
-                            shutil.copyfileobj(src,dst)
-        if __name__=='__main__':
-            import sys
-            unpack_payload(*sys.argv[1:])
-        # END payload.py
-        SOURCE
     - name: Create draft and upload exact assets
       id: release
       env:
@@ -3576,37 +3541,6 @@ jobs:
             tree(Path(destination)/root)
         if __name__=='__main__': unpack(*sys.argv[1:])
         # END unpack.py
-        SOURCE
-        cat >"$RUNNER_TEMP/sparkle-tools/payload.py" <<'SOURCE'
-        # BEGIN payload.py
-        import re,shutil,tarfile
-        from pathlib import Path
-
-        def unpack_payload(archive,destination):
-            destination=Path(destination)
-            with tarfile.open(archive) as source:
-                members=source.getmembers(); seen=set()
-                for member in members:
-                    name=member.name.rstrip('/')
-                    if name=='release-assets' and member.isdir():continue
-                    parts=name.split('/')
-                    if len(parts)!=2 or parts[0]!='release-assets' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,254}',parts[1]) or parts[1].endswith('.') or not member.isfile():
-                        raise ValueError('unsafe release transport member')
-                    key=name.casefold()
-                    if key in seen:raise ValueError('duplicate release transport member')
-                    seen.add(key)
-                if not seen:raise ValueError('empty release transport')
-                destination.mkdir(parents=True,exist_ok=False)
-                root=destination/'release-assets';root.mkdir()
-                # Never let tar extract paths, links, devices, or metadata on our behalf.
-                for member in members:
-                    if member.isfile():
-                        with source.extractfile(member) as src,(root/member.name.split('/')[1]).open('xb') as dst:
-                            shutil.copyfileobj(src,dst)
-        if __name__=='__main__':
-            import sys
-            unpack_payload(*sys.argv[1:])
-        # END payload.py
         SOURCE
         cat >"$RUNNER_TEMP/sparkle-tools/inventory.py" <<'SOURCE'
         # BEGIN inventory.py
@@ -5022,41 +4956,6 @@ jobs:
       run: |
         set -euo pipefail
         python3 "$RUNNER_TEMP/pqc-tools/release.py" artifact --kind final --artifact-id "$PQC_ARTIFACT_ID" --artifact-name "$PQC_ARTIFACT_NAME" --artifact-digest "$PQC_ARTIFACT_DIGEST" --destination "$PQC_ARTIFACT_DESTINATION"
-    - name: Prepare safe release transport reader
-      run: |
-        set -euo pipefail
-        mkdir -p "$RUNNER_TEMP/sparkle-tools"
-        cat >"$RUNNER_TEMP/sparkle-tools/payload.py" <<'SOURCE'
-        # BEGIN payload.py
-        import re,shutil,tarfile
-        from pathlib import Path
-
-        def unpack_payload(archive,destination):
-            destination=Path(destination)
-            with tarfile.open(archive) as source:
-                members=source.getmembers(); seen=set()
-                for member in members:
-                    name=member.name.rstrip('/')
-                    if name=='release-assets' and member.isdir():continue
-                    parts=name.split('/')
-                    if len(parts)!=2 or parts[0]!='release-assets' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,254}',parts[1]) or parts[1].endswith('.') or not member.isfile():
-                        raise ValueError('unsafe release transport member')
-                    key=name.casefold()
-                    if key in seen:raise ValueError('duplicate release transport member')
-                    seen.add(key)
-                if not seen:raise ValueError('empty release transport')
-                destination.mkdir(parents=True,exist_ok=False)
-                root=destination/'release-assets';root.mkdir()
-                # Never let tar extract paths, links, devices, or metadata on our behalf.
-                for member in members:
-                    if member.isfile():
-                        with source.extractfile(member) as src,(root/member.name.split('/')[1]).open('xb') as dst:
-                            shutil.copyfileobj(src,dst)
-        if __name__=='__main__':
-            import sys
-            unpack_payload(*sys.argv[1:])
-        # END payload.py
-        SOURCE
     - name: Unpack verified closeout payload
       run: |
         python3 "$RUNNER_TEMP/pqc-tools/release.py" unpack --archive sparkle-release-assets.tar.gz --destination "$RUNNER_TEMP/sparkle-payload"
