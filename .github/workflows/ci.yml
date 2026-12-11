@@ -10,6 +10,11 @@ on:
         description: Run the separately admitted public qualification
         type: boolean
         default: false
+      pqc-provider-proof:
+        description: Separately admitted credential-free OpenSSL source proof
+        type: choice
+        options: [none, bootstrap, reproduce]
+        default: none
       pqc-source-sha:
         description: Exact reviewed release-workflows commit
         type: string
@@ -71,6 +76,8 @@ jobs:
         run: node scripts/test-actionlint-install.mjs
       - name: Check credential-free qualification source
         run: python3 scripts/test-pqc-qualification-activation.py
+      - name: Check embedded PQ workflow source
+        run: python3 scripts/sync-pqc-workflow-tools.py --check
       - name: Validate workflows
         run: scripts/validate-workflows.sh
 
@@ -245,7 +252,7 @@ jobs:
 
   # Manual, credential-free observation only. Production qualification stays pending.
   pqc-qualification-fixture:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-provider-proof == 'none' && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -394,7 +401,7 @@ jobs:
 
   pqc-qualification-transport:
     needs: pqc-qualification-fixture
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-provider-proof == 'none' && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -568,9 +575,9 @@ jobs:
           overwrite: false
 
   pqc-qualification-native-arm64:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'openclaw/release-workflows' && ((inputs.pqc-qualification && inputs.pqc-provider-proof == 'none') || (!inputs.pqc-qualification && (inputs.pqc-provider-proof == 'bootstrap' || inputs.pqc-provider-proof == 'reproduce'))) && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}
     runs-on: xcode-27
-    timeout-minutes: 5
+    timeout-minutes: ${{ inputs.pqc-provider-proof != 'none' && 80 || 5 }}
     permissions:
       contents: read
     steps:
@@ -697,14 +704,68 @@ jobs:
           # END CHECKOUT-CREDENTIAL-CLEANUP
           PQC_CHECKOUT_PY
       - name: Observe native runner and existing tools without building
+        if: ${{ inputs.pqc-qualification }}
         env:
           PQC_SOURCE_SHA: ${{ inputs.pqc-source-sha }}
           PQC_ADMISSION: ${{ inputs.pqc-admission }}
         run: python3 scripts/qualify-pqc-artifact-transport.py observe-runner --out "$RUNNER_TEMP/pqc-qualification-native"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: ${{ inputs.pqc-qualification }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pqc-qualification-native-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pqc-qualification-native/runner.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: false
+      - name: Acquire pinned public provider inputs
+        if: ${{ inputs.pqc-provider-proof != 'none' }}
+        timeout-minutes: 10
+        run: bash scripts/pqc-release-authenticity/build-provider.sh --acquire-inputs "$RUNNER_TEMP/pqc-source-input"
+      - name: Build the selected credential-free provider proof
+        if: ${{ inputs.pqc-provider-proof != 'none' }}
+        timeout-minutes: 61
+        env:
+          PQC_PROVIDER_MODE: ${{ inputs.pqc-provider-proof }}
+        run: |
+          set -euo pipefail
+          set --
+          case "$PQC_PROVIDER_MODE" in
+            bootstrap) set -- --bootstrap ;;
+            reproduce) ;;
+            *) exit 2 ;;
+          esac
+          bash scripts/pqc-release-authenticity/build-provider.sh "$@" "$RUNNER_TEMP/pqc-source-input/openssl-3.5.10.tar.gz" "$RUNNER_TEMP/pqc-source-input/pubkeys.gpg" "$RUNNER_TEMP/pqc-build"
+      - name: Prove both signatures and actual release content with disposable keys
+        if: ${{ inputs.pqc-provider-proof != 'none' }}
+        timeout-minutes: 10
+        env:
+          PQC_PROVIDER_MODE: ${{ inputs.pqc-provider-proof }}
+        run: |
+          set -euo pipefail
+          set --
+          case "$PQC_PROVIDER_MODE" in
+            bootstrap) set -- --provider-lock "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json" ;;
+            reproduce)
+              if [[ -f "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json" ]]; then
+                set -- --provider-lock "$RUNNER_TEMP/pqc-build/provider-lock.candidate.json"
+              fi
+              ;;
+            *) exit 2 ;;
+          esac
+          python3 -B scripts/test-pqc-release-authenticity.py --openssl "$RUNNER_TEMP/pqc-build/build/apps/openssl" "$@" --scratch "$RUNNER_TEMP/pqc-secretless" 2>&1 | tee "$RUNNER_TEMP/pqc-build/secretless-test.log"
+      - name: Retain exact public provider outputs
+        if: ${{ always() && inputs.pqc-provider-proof != 'none' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-provider-proof-${{ inputs.pqc-provider-proof }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pqc-source-input/source-receipt.json
+            ${{ runner.temp }}/pqc-build/build-receipt.json
+            ${{ runner.temp }}/pqc-build/provider-lock.candidate.json
+            ${{ runner.temp }}/pqc-build/command-*.log
+            ${{ runner.temp }}/pqc-build/secretless-test.log
+            ${{ runner.temp }}/pqc-build/build/apps/openssl
+            ${{ runner.temp }}/pqc-build/build/libcrypto.a
           if-no-files-found: error
           retention-days: 3
           overwrite: false

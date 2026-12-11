@@ -5,8 +5,18 @@
 /scripts/validate-workflow-contracts.py @vincentkoc @steipete
 /scripts/test-required-workflows.mjs @vincentkoc @steipete
 
-# Public CI qualification and exact-owned checkout credential lifecycle.
+# Reviewed release-only PQ trust and provider boundary.
+/scripts/pqc-release-authenticity/ @vincentkoc @steipete
+/scripts/sync-pqc-workflow-tools.py @vincentkoc @steipete
+/scripts/test-pqc-release-authenticity.py @vincentkoc @steipete
+/scripts/test-pqc-sparkle-workflow.mjs @vincentkoc @steipete
+/docs/pqc-release-authenticity.md @vincentkoc @steipete
+
+# Public CI qualification source follows the release workflow owners.
 /scripts/qualify-pqc-artifact-transport.py @vincentkoc @steipete
+
+# Exact-owned checkout credential lifecycle.
 /scripts/prepare-checkout-credentials.py @vincentkoc @steipete
 /scripts/remove-checkout-credentials.py @vincentkoc @steipete
+/scripts/test-checkout-credential-lifecycle.mjs @vincentkoc @steipete
 /scripts/test-pqc-qualification-activation.py @vincentkoc @steipete

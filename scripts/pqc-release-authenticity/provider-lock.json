@@ -1,0 +1,138 @@
+{
+  "acceptedSigningLocks": [],
+  "build": {
+    "deploymentTarget": "15.0",
+    "makeJobs": 4,
+    "maximumArchiveBytes": 67108864,
+    "maximumBuildBytes": 4294967296,
+    "maximumLogBytes": 67108864,
+    "maximumSeconds": 3600,
+    "maximumSourceBytes": 805306368,
+    "maximumSourceFiles": 12000,
+    "options": [
+      "no-shared",
+      "no-module",
+      "no-tests",
+      "no-docs",
+      "no-autoload-config"
+    ],
+    "reproducibility": {
+      "archiveTimestampPolicy": "ar-member-date-source-epoch-v1",
+      "buildPath": "/Users/runner/work/_temp/pqc-build/build",
+      "prefix": "/opt/openclaw/pqc-openssl-3.5.10",
+      "sourceDateEpoch": 1796135111,
+      "sourcePath": "/Users/runner/work/_temp/pqc-build/source"
+    },
+    "sourceRegularBytes": 131483207,
+    "sourceRegularFiles": 5785,
+    "status": "qualified",
+    "target": "darwin64-arm64",
+    "toolchain": {
+      "cc": {
+        "bytes": 124676976,
+        "path": "/Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+        "sha256": "06e3d64f541c65a93acd176690bdaae13a3d7db092c8b98b392d4c6d0d03f176"
+      },
+      "developerDir": "/Applications/Xcode_27.1.app/Contents/Developer",
+      "gpg": {
+        "bytes": 1110064,
+        "path": "/opt/homebrew/Cellar/gnupg/2.5.24_1/bin/gpg",
+        "sha256": "21cb9adcad96b7be404014ff6e9fb837160a2135455c217dec9efe196cf0661a"
+      },
+      "gpgv": {
+        "bytes": 557232,
+        "path": "/opt/homebrew/Cellar/gnupg/2.5.24_1/bin/gpgv",
+        "sha256": "463e36f6f62b7f489e2f80cf9c1019560ce76e48809d6fef49c9f44ea35147c0"
+      },
+      "make": {
+        "bytes": 200560,
+        "path": "/usr/bin/make",
+        "sha256": "34129c71a01a74f7f3b2443521519b2e5447553fa187f5fcafaaf8c42cc192e2"
+      },
+      "perl": {
+        "bytes": 167184,
+        "path": "/usr/bin/perl",
+        "sha256": "85e5621137742a37be052f58800372b2005f91f609ad55019832214b5d9e61bc"
+      },
+      "sdkSettings": {
+        "bytes": 7948,
+        "path": "/Applications/Xcode_27.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/SDKSettings.json",
+        "sha256": "7b93ad7e534cc4b31c6a4e39d19b5e0288acf2168c2649479a796d1cb51939fb"
+      },
+      "sdkroot": "/Applications/Xcode_27.1.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
+    }
+  },
+  "provider": "OpenSSL",
+  "providerName": "default",
+  "qualification": {
+    "binarySha256": "8be09abe40f9e06e1b5970b22cdd019f761b45c0ef49c56f9c52627c7c89a2d4",
+    "bootstrapObservation": {
+      "imageOS": "macos27",
+      "imageVersion": "20261123.0387.2",
+      "repository": "openclaw/release-workflows",
+      "runAttempt": 1,
+      "runId": 48469831963,
+      "sdkVersion": "27.0",
+      "sourceSha": "72c60d785008210bdbb1093284e39c7e140b104b",
+      "xcodeVersion": "Xcode 27.1\nBuild version 27A9275"
+    },
+    "buildReceiptSha256": "505c307802bddc1cebb595ee0f681e1ff394200383b46a3d191b077cda44ad88",
+    "delivery": "reproducible-source-build-and-same-run-artifact",
+    "libcryptoNormalization": {
+      "bytes": 10135752,
+      "members": 1037,
+      "observations": [
+        {
+          "rawSha256": "a121d2ee75a37cab008a650e2a0f7aeb94aecbd908e166e167cb93c398ce9e21",
+          "runAttempt": 1,
+          "runId": 48476502569
+        },
+        {
+          "rawSha256": "592f073f9e8d0f74349e544837f0af56229e51b9bc38db0c73c95acdf9398fa5",
+          "runAttempt": 1,
+          "runId": 48499899608
+        }
+      ],
+      "sourceDateEpoch": 1796135111,
+      "status": "derived-from-retained-authentic-archives"
+    },
+    "libcryptoSha256": "b161f841fbb74346218d6ab1102885fdf41c9998494e67424b145e934796237a",
+    "platform": {
+      "machine": "arm64",
+      "system": "Darwin",
+      "version": "27.0.1"
+    },
+    "status": "qualified"
+  },
+  "schemaVersion": 1,
+  "source": {
+    "archive": {
+      "browser_download_url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+      "digest": "sha256:809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+      "size": 53337293
+    },
+    "checksum": {
+      "browser_download_url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.sha256",
+      "digest": "sha256:1532f0d480492cb3b0ba11e1df47a156c67a574ea8d30cb48a33503bb6afedc3",
+      "size": 88
+    },
+    "commit": "938b2b47eb2a7c2d12fd0f23aa14b560249883ca",
+    "publicKeyringSha256": "09686dd513f68d78fd6a19148b8b63de7d950f0f148a2092f65dce623a1099a3",
+    "publicKeysBytes": 45049,
+    "publicKeysSha256": "56e106cd1c44bdb117aec24795f6dfbecaa9bfa0a2901b85331f0059aad16d53",
+    "publicKeysURL": "https://openssl-library.org/source/pubkeys.asc",
+    "releaseId": 464897690,
+    "repository": "openssl/openssl",
+    "signature": {
+      "browser_download_url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz.asc",
+      "digest": "sha256:4e5d2a47208b18db1859b1c612bdb09b57a53c2941b643ace215081a0582798d",
+      "size": 931
+    },
+    "signingPrimaryFingerprint": "B146647E45A7B33947AB226B2A2C87D161692D40",
+    "signingSubkeyFingerprint": "C46ED3F2CBEFDA1FDAADA44264ED7B1DCCE71CB2",
+    "tag": "openssl-3.5.10",
+    "tagObject": "777d7e2866af4d21e9b1080c696ba5422b953d4f"
+  },
+  "type": "openclaw.release-provider-lock.v1",
+  "version": "3.5.10"
+}

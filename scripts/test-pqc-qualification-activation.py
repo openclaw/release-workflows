@@ -20,7 +20,7 @@ NORMAL = ('validate', 'action-integration', 'swift-keychain-lifecycle',
 QUALIFICATION = ('pqc-qualification-fixture', 'pqc-qualification-transport',
                  'pqc-qualification-native-arm64')
 CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-MANUAL = "${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}"
+MANUAL = "${{ github.event_name == 'workflow_dispatch' && inputs.pqc-qualification && inputs.pqc-provider-proof == 'none' && inputs.pqc-source-sha == github.sha && inputs.pqc-admission != '' }}"
 
 
 def workflow():
@@ -119,8 +119,13 @@ class WorkflowContract(unittest.TestCase):
     def test_three_bounded_read_only_jobs(self):
         for name, minutes in zip(QUALIFICATION, (5, 15, 5)):
             job = self.workflow['jobs'][name]
-            self.assertEqual(job['if'], MANUAL)
-            self.assertEqual(job['timeout-minutes'], minutes)
+            if name == 'pqc-qualification-native-arm64':
+                self.assertIn("!inputs.pqc-qualification && (inputs.pqc-provider-proof == 'bootstrap' || inputs.pqc-provider-proof == 'reproduce')", job['if'])
+                self.assertIn("inputs.pqc-source-sha == github.sha", job['if'])
+                self.assertEqual(job['timeout-minutes'], "${{ inputs.pqc-provider-proof != 'none' && 80 || 5 }}")
+            else:
+                self.assertEqual(job['if'], MANUAL)
+                self.assertEqual(job['timeout-minutes'], minutes)
             expected = {'contents': 'read'}
             if name == 'pqc-qualification-transport':
                 expected['actions'] = 'read'
