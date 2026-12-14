@@ -102,6 +102,7 @@ try {
   const base = commit(tree(null, {
     "README.md": "readme\n", "CHANGELOG.md": "changelog\n", "docs/guide.md": "guide\n",
     "docs/delete.md": "delete\n", "main.go": "package main\n",
+    "worker/src/fleet.ts": "export const fleet = {};\n", "worker/src/delete.ts": "export {};\n",
   }));
   const make = (files, parent = base) => {
     const head = commit(tree(parent, files), [parent]);
@@ -144,6 +145,33 @@ try {
     "docs/with space.md": "space", "docs/with\ttab.md": "tab", "docs/with\nnewline.md": "newline",
     "docs/back\\slash.md": "slash", "docs/-option.md": "dash", "docs/文档.md": "unicode",
   }), "0");
+  const worker = make({ "worker/src/fleet.ts": "export const fleet = { changed: true };\n" });
+  check("direct Worker edit", worker, "0");
+  check("direct Worker addition", make({ "worker/src/new.ts": "export {};\n" }), "0");
+  check("direct Worker deletion", make({ "worker/src/delete.ts": null }), "0");
+  check("direct Worker rename", make({ "worker/src/delete.ts": null, "worker/src/renamed.ts": "export {};\n" }), "0");
+  check("direct Worker and documentation", make({
+    "worker/src/fleet.ts": "export {};\n", "docs/guide.md": "updated", "README.md": "updated", "CHANGELOG.md": "updated",
+  }), "0");
+  check("Worker moved into documentation", make({ "worker/src/delete.ts": null, "docs/worker.ts": "export {};\n" }), "0");
+  check("documentation moved into direct Worker source", make({ "docs/guide.md": null, "worker/src/guide.ts": "guide\n" }), "0");
+  check("empty direct Worker blob", make({ "worker/src/empty.ts": "" }), "0");
+  check("executable regular Worker source", make({ "worker/src/fleet.ts": { mode: "100755", content: "export {};\n" } }), "0");
+  check("unusual direct Worker names", make({
+    "worker/src/with space.ts": "space", "worker/src/with\ttab.ts": "tab", "worker/src/with\nnewline.ts": "newline",
+    "worker/src/back\\slash.ts": "slash", "worker/src/-option.ts": "dash", "worker/src/类型.d.ts": "unicode",
+  }), "0");
+  for (const name of ["worker/src/nested/file.ts", "worker/src/file.ts/nested.ts", "worker/src/file.tsx", "worker/src/file.mts", "worker/src/file.cts", "worker/src/file.ts.bak", "worker/src/file.TS", "worker/src/.ts", "worker/src.ts", "worker/src-prefix/file.ts", "Worker/src/file.ts", "other/worker/src/file.ts", "worker/package.json", "worker/package-lock.json", "worker/wrangler.toml", "package.json", "pnpm-lock.yaml"]) {
+    check(`nonexempt Worker or dependency path: ${name}`, make({ [name]: "changed" }), "1");
+  }
+  for (const name of ["main.go", "go.mod", ".goreleaser.yaml", "scripts/build-vmd.sh", "vmd/Package.swift", "worker/package.json", "worker/package-lock.json", "package.json", "pnpm-lock.yaml"]) {
+    check(`Worker mixed with native or dependency input: ${name}`, make({ "worker/src/fleet.ts": "changed", [name]: "changed" }), "1");
+  }
+  check("Worker moved into nested source", make({ "worker/src/delete.ts": null, "worker/src/nested/moved.ts": "export {};\n" }), "1");
+  const nestedBase = commit(tree(base, { "worker/src/nested/moved.ts": "export {};\n" }), [base]);
+  check("nested source moved into direct Worker source", make({ "worker/src/nested/moved.ts": null, "worker/src/moved.ts": "export {};\n" }, nestedBase), "1");
+  check("native source moved into direct Worker source", make({ "main.go": null, "worker/src/moved.ts": "package main\n" }), "1");
+  check("Worker moved into native source", make({ "worker/src/delete.ts": null, "moved.go": "export {};\n" }), "1");
   check("mixed changes", make({ "docs/guide.md": "updated", "main.go": "changed" }), "1");
   check("code deletion", make({ "main.go": null }), "1");
   check("code moved into docs", make({ "main.go": null, "docs/main.go": "package main\n" }), "1");
@@ -164,6 +192,13 @@ try {
   const moduleBase = commit(tree(base, { "docs/module": gitlink }), [base]);
   check("gitlink deletion", make({ "docs/module": null }, moduleBase), "1");
   check("gitlink to regular", make({ "docs/module": "regular" }, moduleBase), "1");
+  for (const [kind, entry] of Object.entries({ symlink: { mode: "120000", content: "../../main.go" }, gitlink })) {
+    check(`Worker ${kind} addition`, make({ "worker/src/linked.ts": entry }), "1");
+    check(`Worker regular to ${kind}`, make({ "worker/src/fleet.ts": entry }), "1");
+    const nonregularBase = commit(tree(base, { "worker/src/linked.ts": entry }), [base]);
+    check(`Worker ${kind} deletion`, make({ "worker/src/linked.ts": null }, nonregularBase), "1");
+    check(`Worker ${kind} to regular`, make({ "worker/src/linked.ts": "export {};\n" }, nonregularBase), "1");
+  }
 
   // A PR need not contain the latest base: compare base -> merged tree, never base -> PR head.
   const advancedBase = commit(tree(base, { "main.go": "new base code" }), [base]);
@@ -192,10 +227,27 @@ try {
   fs.mkdirSync(tools);
   // Resolve Git's own binary so a workstation PATH wrapper cannot recurse into this stub.
   const nativeGit = path.join(git(["--exec-path"]), "git");
-  fs.writeFileSync(path.join(tools, "git"), `#!/bin/bash\nif [ "$1" = diff ]; then\n  if [ "$FAIL_DIFF" = partial ]; then "$NATIVE_GIT" "$@"; fi\n  exit 2\nfi\nexec "$NATIVE_GIT" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(tools, "git"), `#!/bin/bash\nif [ "$1" = diff ]; then\n  if [ -n "\${RAW_DIFF:-}" ]; then cat "$RAW_DIFF"; exit 0; fi\n  if [ "$FAIL_DIFF" = partial ]; then "$NATIVE_GIT" "$@"; fi\n  exit 2\nfi\nexec "$NATIVE_GIT" "$@"\n`, { mode: 0o755 });
   for (const failure of ["empty", "partial"]) check(`${failure} Git diff failure`, docs, "1", {
     PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: failure,
   });
+  for (const failure of ["empty", "partial"]) check(`Worker ${failure} Git diff failure`, worker, "1", {
+    PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: failure,
+  });
+  const rawDiff = path.join(root, "raw-diff");
+  const record = `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} M\0`;
+  for (const [name, bytes] of Object.entries({
+    "missing path": record,
+    "unterminated path": `${record}worker/src/fleet.ts`,
+    "trailing partial record": `${record}worker/src/fleet.ts\0:100644`,
+    "unsupported status": `${record.replace(" M\0", " R100\0")}worker/src/fleet.ts\0`,
+    "unsupported mode": `${record.replace(":100644", ":040000")}worker/src/fleet.ts\0`,
+  })) {
+    fs.writeFileSync(rawDiff, bytes);
+    check(`Worker malformed raw diff: ${name}`, worker, "1", {
+      PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, RAW_DIFF: rawDiff,
+    });
+  }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

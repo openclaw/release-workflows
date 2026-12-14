@@ -103,18 +103,24 @@ separate; the ruleset workflow is the independent trust anchor for
 release-build proof.
 
 The check skips Go setup, the snapshot build, and the embedded VM daemon probe
-only for a verified, nonempty change set of regular files under `docs/` or the
-root `README.md` and `CHANGELOG.md`. It compares the event base with the exact
+only for a verified, nonempty change set of regular files under `docs/`, the
+root `README.md` and `CHANGELOG.md`, or TypeScript files directly under
+`worker/src/` matching `^worker/src/[^/]+\.ts$`. These paths may be mixed in the
+same change set. It compares the event base with the exact
 checked-out merge tree after binding both merge parents to the event base and
-PR head. Regular documentation deletions qualify; symlinks, submodules, type
-changes, tests, build inputs, empty diffs, and uncertain comparisons require
-the full snapshot. Identity and Apple Silicon checks always run.
+PR head. Regular-file deletions qualify; symlinks, submodules, type changes,
+nested Worker paths, native tests, package/dependency inputs, empty diffs, and
+uncertain comparisons require the full snapshot. Identity and Apple Silicon
+checks always run. Ordinary Worker checks remain necessary: native build-input
+independence does not establish CLI/coordinator behavioral compatibility.
 
 Before any exempt path becomes a compilation, embed, build-hook, archive, or
 release-notes input, remove its exemption here through normal protected
 CODEOWNER review, then add the input in Crabbox. The current snapshot disables
 release notes and explicitly archives `artifacts/release-runtime/*`; Go test
 files remain build inputs because the runner source embed includes them.
+Direct Worker TypeScript is outside the current Go compilation, Swift daemon,
+embed, hook, and archive inputs; the exemption must be removed before that changes.
 This admission applies only to pull requests; it adds no merge-queue trigger
 or exemption.
 

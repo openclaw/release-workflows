@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skip the protected Crabbox native snapshot for verified regular TypeScript changes directly under `worker/src/`, including mixtures with already-exempt documentation; retain the snapshot for nested paths, native or dependency inputs, and uncertain comparisons.
+
 ## 1.13.1 - 2026-12-08
 
 **Highlights:** Restore baseline Linux amd64 compatibility for split CGO releases.
