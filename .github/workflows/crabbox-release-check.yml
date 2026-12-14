@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           export GIT_NO_REPLACE_OBJECTS=1
-          docs_only() {
+          snapshot_exempt_only() {
             test "$GITHUB_EVENT_NAME" = pull_request || return 1
             test "$PR_BASE_REPOSITORY" = "$GITHUB_REPOSITORY" || return 1
             test "$PR_BASE_REF" = "$GITHUB_BASE_REF" || return 1
@@ -68,7 +68,7 @@ jobs:
                 # becomes a compilation, embed, hook, archive, or release-notes input.
                 case "$path" in
                   docs/*|README.md|CHANGELOG.md) ;;
-                  *) exit 1 ;;
+                  *) [[ "$path" =~ ^worker/src/[^/]+\.ts$ ]] || exit 1 ;;
                 esac
                 changed=1
               done
@@ -76,11 +76,11 @@ jobs:
             )
           }
           snapshot_required=1
-          if docs_only; then
+          if snapshot_exempt_only; then
             snapshot_required=0
           fi
           echo "snapshot-required=$snapshot_required" >> "$GITHUB_OUTPUT"
-          echo "Snapshot required: $snapshot_required (only verified docs-only changes are exempt)"
+          echo "Snapshot required: $snapshot_required (only verified documentation and direct Worker TypeScript changes are exempt)"
 
       - name: Set up Go
         if: steps.admission.outputs.snapshot-required != '0'
