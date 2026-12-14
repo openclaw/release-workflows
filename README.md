@@ -95,6 +95,11 @@ default branch, then runs the credential-free macOS release snapshot against
 the target pull request merge commit. A Crabbox pull request therefore cannot
 rewrite the required release check that gates its own merge.
 
+First-attempt runs share a concurrency group scoped to the target repository
+and pull request merge ref. When GitHub admits a run in that group, it cancels
+any other run in the group. Manual reruns use their own run ID. Each merge
+still requires the release check on the candidate GitHub evaluates.
+
 Target only `openclaw/crabbox`, bind the rule to this workflow on `main`, and
 configure no bypass actors. The workflow source paths are CODEOWNED by
 `@vincentkoc` and `@steipete`; the source repository must require a non-bypassable

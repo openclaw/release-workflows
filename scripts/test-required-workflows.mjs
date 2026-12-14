@@ -54,6 +54,10 @@ const step = (name) => workflowStep(parsed, "release-check", "name", name);
 const identity = step("Verify target identity");
 const admission = workflowStep(parsed, "release-check", "id", "admission");
 assert.deepEqual(Object.keys(parsed.on ?? parsed.true), ["pull_request"]);
+assert.deepEqual(parsed.concurrency, {
+  group: "crabbox-release-check-${{ github.repository_id }}-${{ github.run_attempt == 1 && github.ref || github.run_id }}",
+  "cancel-in-progress": true,
+});
 assert.equal(identity.if, undefined);
 assert.equal(step("Verify Apple Silicon runner").if, undefined);
 assert.equal(admission.if, undefined);

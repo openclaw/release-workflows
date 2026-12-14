@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Cancel superseded first-attempt Crabbox release checks within the same pull request and isolate manual reruns.
+
 ## 1.13.1 - 2026-12-08
 
 **Highlights:** Restore baseline Linux amd64 compatibility for split CGO releases.

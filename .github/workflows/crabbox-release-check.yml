@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# Keep manual reruns of older commits out of the first-attempt PR group.
+concurrency:
+  group: crabbox-release-check-${{ github.repository_id }}-${{ github.run_attempt == 1 && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   release-check:
     name: Release Check
