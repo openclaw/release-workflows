@@ -95,11 +95,6 @@ default branch, then runs the credential-free macOS release snapshot against
 the target pull request merge commit. A Crabbox pull request therefore cannot
 rewrite the required release check that gates its own merge.
 
-First-attempt runs share a concurrency group scoped to the target repository
-and pull request merge ref. When GitHub admits a run in that group, it cancels
-any other run in the group. Manual reruns use their own run ID. Each merge
-still requires the release check on the candidate GitHub evaluates.
-
 Target only `openclaw/crabbox`, bind the rule to this workflow on `main`, and
 configure no bypass actors. The workflow source paths are CODEOWNED by
 `@vincentkoc` and `@steipete`; the source repository must require a non-bypassable
@@ -114,6 +109,11 @@ checked-out merge tree after binding both merge parents to the event base and
 PR head. Regular documentation deletions qualify; symlinks, submodules, type
 changes, tests, build inputs, empty diffs, and uncertain comparisons require
 the full snapshot. Identity and Apple Silicon checks always run.
+
+Before a required snapshot starts, the workflow checks the public pull request
+head. A verified merge candidate fails its own check if the advertised head
+is a strict descendant in the local Git history. An unavailable lookup,
+unavailable commit, older head, or divergent head leaves the snapshot required.
 
 Before any exempt path becomes a compilation, embed, build-hook, archive, or
 release-notes input, remove its exemption here through normal protected

@@ -54,10 +54,7 @@ const step = (name) => workflowStep(parsed, "release-check", "name", name);
 const identity = step("Verify target identity");
 const admission = workflowStep(parsed, "release-check", "id", "admission");
 assert.deepEqual(Object.keys(parsed.on ?? parsed.true), ["pull_request"]);
-assert.deepEqual(parsed.concurrency, {
-  group: "crabbox-release-check-${{ github.repository_id }}-${{ github.run_attempt == 1 && github.ref || github.run_id }}",
-  "cancel-in-progress": true,
-});
+assert.equal(parsed.concurrency, undefined);
 assert.equal(identity.if, undefined);
 assert.equal(step("Verify Apple Silicon runner").if, undefined);
 assert.equal(admission.if, undefined);
@@ -101,6 +98,7 @@ const tree = (base, files) => {
 };
 const commit = (sourceTree, parents = []) => git(["commit-tree", sourceTree, ...parents.flatMap((parent) => ["-p", parent])], "fixture\n");
 let cases = 0;
+let freshnessCases = 0;
 try {
   git(["init", "-q"]);
   const base = commit(tree(null, {
@@ -112,12 +110,29 @@ try {
     return { base: parent, head, merge: commit(git(["rev-parse", `${head}^{tree}`]), [parent, head]) };
   };
   const docs = make({ "docs/guide.md": "updated\n" });
+  const tools = path.join(root, "tools");
+  fs.mkdirSync(tools);
+  // Resolve Git's own binary so a workstation PATH wrapper cannot recurse into this stub.
+  const nativeGit = path.join(git(["--exec-path"]), "git");
+  fs.writeFileSync(path.join(tools, "git"), `#!/bin/bash
+if [[ "$*" == *" ls-remote "* ]]; then
+  printf '%s\\n' "$ADVERTISED_HEAD"
+  exit "$LOOKUP_STATUS"
+fi
+if [ "$1" = diff ] && [ -n "$FAIL_DIFF" ]; then
+  if [ "$FAIL_DIFF" = partial ]; then "$NATIVE_GIT" "$@"; fi
+  exit 2
+fi
+exec "$NATIVE_GIT" "$@"
+`, { mode: 0o755 });
   const check = (name, revision, expected, overrides = {}, fatal = false) => {
     git(["checkout", "--detach", "-q", "-f", revision.merge]);
     const output = path.join(root, "output");
     fs.writeFileSync(output, "");
     const runEnv = {
-      ...env, GITHUB_REPOSITORY: "openclaw/crabbox", GITHUB_BASE_REF: "main",
+      ...env, PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit,
+      ADVERTISED_HEAD: "", LOOKUP_STATUS: "2", FAIL_DIFF: "",
+      GITHUB_REPOSITORY: "openclaw/crabbox", GITHUB_BASE_REF: "main",
       GITHUB_SHA: revision.merge, GITHUB_EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/42/merge",
       GITHUB_OUTPUT: output, PR_NUMBER: "42", PR_BASE_SHA: revision.base, PR_HEAD_SHA: revision.head,
       PR_BASE_REPOSITORY: "openclaw/crabbox", PR_BASE_REF: "main", ...overrides,
@@ -132,8 +147,10 @@ try {
     } else {
       assert.equal(verified.status, 0, `${name}: ${verified.stderr}`);
       const result = execute(admission.run);
-      assert.equal(result.status, 0, `${name}: ${result.stdout}${result.stderr}`);
-      assert.equal(fs.readFileSync(output, "utf8"), `snapshot-required=${expected}\n`, name);
+      const superseded = expected === null;
+      assert.equal(result.status, superseded ? 1 : 0, `${name}: ${result.stdout}${result.stderr}`);
+      assert.equal(result.stdout.includes("superseded pull request commit"), superseded, name);
+      assert.equal(fs.readFileSync(output, "utf8"), superseded ? "" : `snapshot-required=${expected}\n`, name);
     }
     cases += 1;
   };
@@ -192,15 +209,30 @@ try {
   check("wrong base remains fatal", docs, null, { GITHUB_BASE_REF: "other" }, true);
   check("wrong checkout remains fatal", docs, null, { GITHUB_SHA: docs.head }, true);
 
-  const tools = path.join(root, "tools");
-  fs.mkdirSync(tools);
-  // Resolve Git's own binary so a workstation PATH wrapper cannot recurse into this stub.
-  const nativeGit = path.join(git(["--exec-path"]), "git");
-  fs.writeFileSync(path.join(tools, "git"), `#!/bin/bash\nif [ "$1" = diff ]; then\n  if [ "$FAIL_DIFF" = partial ]; then "$NATIVE_GIT" "$@"; fi\n  exit 2\nfi\nexec "$NATIVE_GIT" "$@"\n`, { mode: 0o755 });
   for (const failure of ["empty", "partial"]) check(`${failure} Git diff failure`, docs, "1", {
     PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: failure,
   });
+
+  const code = make({ "main.go": "changed code" });
+  const newer = make({ "main.go": "newer code" }, code.head);
+  const advertised = (sha) => `${sha}\trefs/pull/42/head`;
+  for (const [name, value, lookupStatus, expected, overrides] of [
+    ["strict descendant", advertised(newer.head), "0", null],
+    ["same head", advertised(code.head), "0", "1"],
+    ["older head", advertised(base), "0", "1"],
+    ["divergent head", advertised(advancedBase), "0", "1"],
+    ["unknown object", advertised("e".repeat(40)), "0", "1"],
+    ["lookup failure", advertised(newer.head), "2", "1"],
+    ["unexpected ref", `${newer.head}\trefs/pull/43/head`, "0", "1"],
+    ["multiple refs", `${advertised(newer.head)}\n${advertised(code.head)}`, "0", "1"],
+    ["mismatched PR parent", advertised(newer.head), "0", "1", { PR_HEAD_SHA: base }],
+    ["missing PR parent", advertised(newer.head), "0", "1", { PR_HEAD_SHA: "" }],
+    ["mismatched event base repo", advertised(newer.head), "0", "1", { PR_BASE_REPOSITORY: "other/crabbox" }],
+  ]) {
+    check(name, code, expected, { ADVERTISED_HEAD: value, LOOKUP_STATUS: lookupStatus, ...overrides });
+    freshnessCases += 1;
+  }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
-console.log(`required workflow contracts passed (${cases} executed admission cases)`);
+console.log(`required workflow contracts passed (${cases - freshnessCases} admission cases, ${freshnessCases} head freshness cases)`);

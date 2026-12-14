@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Cancel superseded first-attempt Crabbox release checks within the same pull request and isolate manual reruns.
+- Stop a superseded Crabbox Release Check before compilation when GitHub advertises a verified descendant of its pull request head.
 
 ## 1.13.1 - 2026-12-08
 

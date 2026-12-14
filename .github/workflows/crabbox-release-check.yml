@@ -6,11 +6,6 @@ on:
 permissions:
   contents: read
 
-# Keep manual reruns of older commits out of the first-attempt PR group.
-concurrency:
-  group: crabbox-release-check-${{ github.repository_id }}-${{ github.run_attempt == 1 && github.ref || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
   release-check:
     name: Release Check
@@ -48,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           export GIT_NO_REPLACE_OBJECTS=1
-          docs_only() {
+          event_matches_checkout() {
             test "$GITHUB_EVENT_NAME" = pull_request || return 1
             test "$PR_BASE_REPOSITORY" = "$GITHUB_REPOSITORY" || return 1
             test "$PR_BASE_REF" = "$GITHUB_BASE_REF" || return 1
@@ -59,8 +54,10 @@ jobs:
               git cat-file -e "$sha^{commit}" || return 1
             done
             parents="$(git show -s --format=%P "$GITHUB_SHA")" || return 1
-            test "$parents" = "$PR_BASE_SHA $PR_HEAD_SHA" || return 1
+            test "$parents" = "$PR_BASE_SHA $PR_HEAD_SHA"
+          }
 
+          docs_only() {
             # Compare the checked-out merge tree, including base changes since PR branching.
             # pipefail keeps a failed/partial Git diff from granting the exemption.
             git diff --raw --no-abbrev --no-ext-diff --no-textconv --no-renames \
@@ -80,9 +77,28 @@ jobs:
               test -z "$record" && test "$changed" = 1
             )
           }
+          reject_superseded_head() {
+            head_ref="refs/pull/$PR_NUMBER/head"
+            if advertised="$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 \
+                ls-remote --exit-code https://github.com/openclaw/crabbox.git "$head_ref")"; then
+              live_head="${advertised%%$'\t'*}"
+              if [[ "$live_head" =~ ^[0-9a-f]{40}$ &&
+                    "$advertised" == "$live_head"$'\t'"$head_ref" &&
+                    "$live_head" != "$PR_HEAD_SHA" ]] &&
+                  git merge-base --is-ancestor "$PR_HEAD_SHA" "$live_head" 2>/dev/null; then
+                echo "::error::This snapshot belongs to a superseded pull request commit. See the Release Check on the current head."
+                exit 1
+              fi
+            fi
+          }
+
           snapshot_required=1
-          if docs_only; then
-            snapshot_required=0
+          if event_matches_checkout; then
+            if docs_only; then
+              snapshot_required=0
+            else
+              reject_superseded_head
+            fi
           fi
           echo "snapshot-required=$snapshot_required" >> "$GITHUB_OUTPUT"
           echo "Snapshot required: $snapshot_required (only verified docs-only changes are exempt)"
