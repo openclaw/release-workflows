@@ -110,6 +110,11 @@ PR head. Regular documentation deletions qualify; symlinks, submodules, type
 changes, tests, build inputs, empty diffs, and uncertain comparisons require
 the full snapshot. Identity and Apple Silicon checks always run.
 
+Before a required snapshot starts, the workflow checks the public pull request
+head. A verified merge candidate fails its own check if the advertised head
+is a strict descendant in the local Git history. An unavailable lookup,
+unavailable commit, older head, or divergent head leaves the snapshot required.
+
 Before any exempt path becomes a compilation, embed, build-hook, archive, or
 release-notes input, remove its exemption here through normal protected
 CODEOWNER review, then add the input in Crabbox. The current snapshot disables

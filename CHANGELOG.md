@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop a superseded Crabbox Release Check before compilation when GitHub advertises a verified descendant of its pull request head.
+
 ## 1.13.1 - 2026-12-08
 
 **Highlights:** Restore baseline Linux amd64 compatibility for split CGO releases.
