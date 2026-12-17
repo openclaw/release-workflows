@@ -9,6 +9,9 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  readlinkSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -105,7 +108,7 @@ const packageArtifacts = () => [
 ];
 
 const runAssembler = ({ archiveFiles = [], nfpm = false, universal = true, mutate = () => {} } = {}) => {
-  const root = mkdtempSync(join(tmpdir(), 'release-artifact-assembler-'));
+  const root = mkdtempSync(join(tmpdir(), 'release artifact $literal-'));
   const originalCwd = process.cwd();
   try {
     const dist = join(root, 'dist');
@@ -374,6 +377,54 @@ const tests = [
       }
     } finally {
       finishAssembler(fixture);
+    }
+  }],
+  ['compressed archives preserve payload bytes, modes, and symlinks', () => {
+    const fixture = runAssembler({ archiveFiles: ['README.md'], universal: false, mutate: ({ artifacts, root }) => {
+      for (const artifact of artifacts.filter((row) => row.type === 'Binary')) {
+        symlinkSync(artifact.name, join(root, artifact.path, '..', 'alias'));
+      }
+    } });
+    try {
+      for (const row of fixture.targetMap) {
+        const archive = join(fixture.releaseAssets, row.name);
+        const extracted = join(fixture.root, `extracted-${row.target}`);
+        mkdirSync(extracted);
+        const windows = row.name.endsWith('.zip');
+        if (windows) execFileSync('unzip', ['-q', archive, '-d', extracted]);
+        else {
+          const header = readFileSync(archive).subarray(0, 10);
+          assert.equal(header[8], 2, 'gzip must use maximum compression');
+          assert.equal(header[3] & 8, 0, 'gzip must omit the source filename');
+          assert.equal(header.readUInt32LE(4), 0, 'gzip must omit the source timestamp');
+          execFileSync('tar', ['-xzf', archive, '-C', extracted]);
+        }
+        const member = windows ? 'fixture.exe' : 'fixture';
+        assert.equal(readFileSync(join(extracted, member), 'utf8'), `${row.target.replace('_', '/')}\n`);
+        assert.equal(statSync(join(extracted, member)).mode & 0o777, 0o755);
+        assert.equal(readlinkSync(join(extracted, 'alias')), member);
+        assert.equal(readFileSync(join(extracted, 'README.md'), 'utf8'), 'archive:README.md\n');
+      }
+    } finally {
+      finishAssembler(fixture);
+    }
+  }],
+  ['archive and compressor failures stop assembly', () => {
+    for (const command of ['tar', 'gzip', 'zip']) {
+      const commands = mkdtempSync(join(tmpdir(), 'release-failing-archiver-'));
+      try {
+        const executable = join(commands, command);
+        writeFileSync(executable, '#!/bin/sh\nexit 42\n');
+        chmodSync(executable, 0o755);
+        withEnvironment({ PATH: `${commands}:${process.env.PATH}` }, () => {
+          assert.throws(() => runAssembler({ universal: false }), (error) => {
+            assert.equal(error.status, 42, `${command} failure must propagate`);
+            return true;
+          });
+        });
+      } finally {
+        rmSync(commands, { recursive: true, force: true });
+      }
     }
   }],
   ['archive files cannot case-fold onto a built payload', () => {

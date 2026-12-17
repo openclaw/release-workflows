@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduce final Go CLI release archive sizes with maximum gzip and ZIP compression while preserving signed binary bytes, archive members, and package formats.
+
 ## 1.13.1 - 2026-12-08
 
 **Highlights:** Restore baseline Linux amd64 compatibility for split CGO releases.

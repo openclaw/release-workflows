@@ -1859,9 +1859,12 @@ jobs:
               }
               const destination = path.join(releaseDirectory, archiveName);
               if (group.format === 'tar.gz') {
-                execFileSync('tar', ['-czf', destination, '-C', staging, '.'], { stdio: 'inherit' });
+                // Fail on either archive or compressor errors; paths remain literal arguments.
+                execFileSync('bash', ['--noprofile', '--norc', '-o', 'pipefail', '-c',
+                  'tar -cf - -C "$1" . | gzip -9n > "$2"',
+                  'release-archive', staging, destination], { stdio: 'inherit' });
               } else {
-                execFileSync('zip', ['-qry', destination, '.'], { cwd: staging, stdio: 'inherit' });
+                execFileSync('zip', ['-9qry', destination, '.'], { cwd: staging, stdio: 'inherit' });
               }
             } finally {
               fs.rmSync(staging, { recursive: true, force: true });
