@@ -40,7 +40,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CI_NODE_VERSION: '26.12.1'
+  CI_NODE_VERSION: '26.15.1'
 
 jobs:
   validate:
