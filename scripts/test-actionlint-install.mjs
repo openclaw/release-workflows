@@ -11,7 +11,7 @@ const install = workflowStep(workflow, 'validate', 'name', 'Install actionlint')
 const steps = workflow.jobs.validate.steps;
 const setupGo = steps.find(step => step.uses?.startsWith('actions/setup-go@'));
 assert.equal(setupGo.uses, 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
-assert.deepEqual(setupGo.with, { 'go-version': '1.27.3', cache: false });
+assert.deepEqual(setupGo.with, { 'go-version': '1.27.5', cache: false });
 assert.ok(steps.indexOf(setupGo) < steps.indexOf(install));
 assert.equal(install.env.ACTIONLINT_COMMIT, '011a6d15e749bb3f2d771eed9c7aa0e7e3e10ee7');
 assert.equal(install.env.ACTIONLINT_VERSION, 'v1.7.13-0.20260419144658-011a6d15e749');
