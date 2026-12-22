@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Go CLI callers can opt into timestamped Windows Authenticode signing with Azure Artifact Signing while retaining independent verification of the unsigned binaries.
+
 - Use Node 26.15.1 for workflow validation, native keychain CI and the default Electron build runtime. Callers can still override `node-version`.
 
 - Reduce final Go CLI release archive sizes with maximum gzip and ZIP compression while preserving signed binary bytes, archive members, and package formats.

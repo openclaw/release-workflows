@@ -6,7 +6,7 @@ import re
 
 workflow_paths = sorted(Path('.github/workflows').glob('*.y*ml')) + sorted(Path('examples').glob('*.y*ml'))
 workflow = Path('.github/workflows/release-go-cli.yml').read_text()
-required_jobs = ['validate', 'tag', 'build', 'build-split', 'merge-builds', 'sign', 'rebuild', 'compare', 'draft', 'verify', 'publish', 'handoff', 'closeout']
+required_jobs = ['validate', 'tag', 'build', 'build-split', 'merge-builds', 'windows-build', 'verify-windows', 'sign', 'rebuild', 'compare', 'draft', 'verify', 'publish', 'handoff', 'closeout']
 for job in required_jobs:
     if not re.search(rf'^  {re.escape(job)}:\s*$', workflow, re.MULTILINE):
         raise SystemExit(f'missing required job: {job}')
@@ -15,7 +15,7 @@ required_inputs = [
     'version', 'repository-type', 'homebrew-tap', 'homebrew-formula', 'extra-packages',
     'archive-files', 'checksum-filename', 'ci-check-events',
     'nfpm', 'build-runner', 'split-goreleaser-config', 'stable-identifier', 'require-signed-tag', 'darwin-universal',
-    'strict-checks', 'reproducible-rebuild',
+    'strict-checks', 'reproducible-rebuild', 'sign-windows',
 ]
 for name in required_inputs:
     if not re.search(rf'^      {re.escape(name)}:\s*$', workflow, re.MULTILINE):
@@ -112,7 +112,7 @@ if 'signed-release-assets-' in rebuild:
 if not re.search(r'permissions:\s*\n\s*actions: read\s*$', compare, re.MULTILINE):
     raise SystemExit('clean comparison job must grant only actions: read')
 for required_compare_control in [
-    'name: ${{ needs.rebuild.outputs.artifact-name }}',
+    "name: ${{ needs.rebuild.outputs.artifact-name || fromJSON(inputs.windows-build || '{}').rebuild }}",
     'signed-release-assets-${{ github.run_id }}',
     'artifact-name=reproducible-rebuild-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT',
     'artifact-name: ${{ steps.proof-artifact-name.outputs.artifact-name }}',
