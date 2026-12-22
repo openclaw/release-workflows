@@ -1,0 +1,96 @@
+name: Sign frozen Go CLI Windows executables
+
+# Invoked directly by opted-in callers. A conditional job in release-go-cli.yml
+# would statically require id-token: write even for callers that never sign.
+on:
+  workflow_call:
+    inputs:
+      unsigned-id:
+        type: string
+        required: true
+      dry-run:
+        type: boolean
+        default: true
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+    outputs:
+      signed-id:
+        description: Signed executables for independent Windows verification
+        value: ${{ jobs.sign-windows.outputs.signed-id }}
+
+permissions: {}
+
+jobs:
+  sign-windows:
+    name: Sign Windows release binaries
+    if: ${{ !inputs.dry-run && github.ref_protected }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: release-signing
+    permissions:
+      id-token: write
+    outputs:
+      signed-id: ${{ steps.signed.outputs.artifact-id }}
+    steps:
+      - name: Check signing configuration
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          UNSIGNED_ID: ${{ inputs.unsigned-id }}
+        run: |
+          if ($env:UNSIGNED_ID -notmatch '^[1-9][0-9]*$') { throw 'Missing frozen Windows artifact ID' }
+          foreach ($name in @('AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing $name in release-signing. See Go CLI Windows signing in the release-workflows README."
+            }
+          }
+      - name: Download frozen Windows executables
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.unsigned-id }}
+          digest-mismatch: error
+          path: signed-windows
+      - name: Check frozen hashes
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -LiteralPath signed-windows -Force)
+          if (!$files.Count) { throw 'No frozen Windows executables' }
+          foreach ($file in $files) {
+            if ($file.Name -cnotmatch '^[a-f0-9]{64}\.exe$' -or $file.PSIsContainer -or
+                (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $file.BaseName) {
+              throw 'Unexpected Windows signing input'
+            }
+          }
+      - name: Azure login for release signing
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Windows executables
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          cache-dependencies: false
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: openclaw
+          certificate-profile-name: openclaw
+          files-folder: signed-windows
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Upload signed Windows executables
+        id: signed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: signed-windows/*.exe
+          if-no-files-found: error
+          retention-days: 7

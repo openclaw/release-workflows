@@ -20,9 +20,9 @@ const mergeStep = workflowStep(workflow, 'merge-builds', 'name', 'Merge host pay
 const continuationGates = workflow.jobs;
 
 const requiredContinuationNeeds = {
-  sign: ['validate', 'build', 'merge-builds'],
-  compare: ['validate', 'build', 'sign', 'rebuild'],
-  draft: ['validate', 'build', 'sign', 'compare'],
+  sign: ['validate', 'build', 'merge-builds', 'verify-windows'],
+  compare: ['validate', 'build', 'sign', 'rebuild', 'verify-windows'],
+  draft: ['validate', 'sign', 'compare'],
   verify: ['validate', 'draft'],
   publish: ['validate', 'tag', 'draft', 'verify'],
   handoff: ['validate', 'draft', 'publish'],
