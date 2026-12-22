@@ -1849,7 +1849,7 @@ jobs:
               channel=re.search(r'-(alpha|beta|rc)\.[0-9]+$',entry['version'])
               expected_channel=channel.group(1) if channel else None
               fail(item.findtext('{'+S+'}channel')==expected_channel,'appcast release channel mismatch')
-              for field,key in [('link','releaseUrl'),('{'+S+'}releaseNotesLink','releaseUrl'),('{'+S+'}minimumSystemVersion','minimumSystemVersion'),('title','title'),('pubDate','pubDate')]:
+              for field,key in [('link','releaseUrl'),('{'+S+'}releaseNotesLink','releaseNotesUrl'),('{'+S+'}minimumSystemVersion','minimumSystemVersion'),('title','title'),('pubDate','pubDate')]:
                   fail(item.findtext(field)==str(entry[key]),'appcast item mismatch: '+key)
               return root
 
@@ -1860,7 +1860,7 @@ jobs:
               fail(all(v!=entry['version'] for v,b in ids),'version already published')
               fail(all(b<int(entry['buildNumber']) for v,b in ids),'new build must increase')
               item=ET.Element('item')
-              for name,value in [('title',entry['title']),('link',entry['releaseUrl']),('{'+S+'}releaseNotesLink',entry['releaseUrl']),('pubDate',entry['pubDate']),('{'+S+'}minimumSystemVersion',entry['minimumSystemVersion'])]:
+              for name,value in [('title',entry['title']),('link',entry['releaseUrl']),('{'+S+'}releaseNotesLink',entry['releaseNotesUrl']),('pubDate',entry['pubDate']),('{'+S+'}minimumSystemVersion',entry['minimumSystemVersion'])]:
                   ET.SubElement(item,name).text=str(value)
               ET.SubElement(item,'enclosure',{'url':entry['assetUrl'],'length':str(entry['zipLength']),'type':'application/octet-stream','{'+S+'}version':entry['buildNumber'],'{'+S+'}shortVersionString':entry['version'],'{'+S+'}edSignature':entry['edSignature']})
               channel=re.search(r'-(alpha|beta|rc)\.[0-9]+$',entry['version'])
@@ -1964,7 +1964,8 @@ jobs:
               shutil.copyfile(packs[0],root/packs[0].name)
           zipname=e['APP_NAME']+'-'+e['VERSION']+'.app.zip'
           release='https://github.com/'+e['GITHUB_REPOSITORY']+'/releases/tag/'+e['TAG']
-          entry=dict(title=e['APP_NAME']+' '+e['VERSION'],version=e['VERSION'],buildNumber=manifest['buildNumber'],minimumSystemVersion=e['MINIMUM_SYSTEM_VERSION'],releaseUrl=release,assetUrl='https://github.com/'+e['GITHUB_REPOSITORY']+'/releases/download/'+e['TAG']+'/'+zipname,zipLength=(root/zipname).stat().st_size,edSignature=manifest['edSignature'],pubDate=email.utils.formatdate(usegmt=True))
+          downloads='https://github.com/'+e['GITHUB_REPOSITORY']+'/releases/download/'+e['TAG']+'/'
+          entry=dict(title=e['APP_NAME']+' '+e['VERSION'],version=e['VERSION'],buildNumber=manifest['buildNumber'],minimumSystemVersion=e['MINIMUM_SYSTEM_VERSION'],releaseUrl=release,releaseNotesUrl=downloads+'RELEASE-NOTES.md',assetUrl=downloads+zipname,zipLength=(root/zipname).stat().st_size,edSignature=manifest['edSignature'],pubDate=email.utils.formatdate(usegmt=True))
           (root/'appcast.xml').write_text(update(Path('frozen-inputs/appcast.xml').read_text(),entry))
           (root/'appcast-entry.json').write_text(json.dumps(entry,indent=2)+'\n')
           shutil.copyfile('frozen-inputs/RELEASE-NOTES.md',root/'RELEASE-NOTES.md')
@@ -2575,7 +2576,7 @@ jobs:
               channel=re.search(r'-(alpha|beta|rc)\.[0-9]+$',entry['version'])
               expected_channel=channel.group(1) if channel else None
               fail(item.findtext('{'+S+'}channel')==expected_channel,'appcast release channel mismatch')
-              for field,key in [('link','releaseUrl'),('{'+S+'}releaseNotesLink','releaseUrl'),('{'+S+'}minimumSystemVersion','minimumSystemVersion'),('title','title'),('pubDate','pubDate')]:
+              for field,key in [('link','releaseUrl'),('{'+S+'}releaseNotesLink','releaseNotesUrl'),('{'+S+'}minimumSystemVersion','minimumSystemVersion'),('title','title'),('pubDate','pubDate')]:
                   fail(item.findtext(field)==str(entry[key]),'appcast item mismatch: '+key)
               return root
 
@@ -2586,7 +2587,7 @@ jobs:
               fail(all(v!=entry['version'] for v,b in ids),'version already published')
               fail(all(b<int(entry['buildNumber']) for v,b in ids),'new build must increase')
               item=ET.Element('item')
-              for name,value in [('title',entry['title']),('link',entry['releaseUrl']),('{'+S+'}releaseNotesLink',entry['releaseUrl']),('pubDate',entry['pubDate']),('{'+S+'}minimumSystemVersion',entry['minimumSystemVersion'])]:
+              for name,value in [('title',entry['title']),('link',entry['releaseUrl']),('{'+S+'}releaseNotesLink',entry['releaseNotesUrl']),('pubDate',entry['pubDate']),('{'+S+'}minimumSystemVersion',entry['minimumSystemVersion'])]:
                   ET.SubElement(item,name).text=str(value)
               ET.SubElement(item,'enclosure',{'url':entry['assetUrl'],'length':str(entry['zipLength']),'type':'application/octet-stream','{'+S+'}version':entry['buildNumber'],'{'+S+'}shortVersionString':entry['version'],'{'+S+'}edSignature':entry['edSignature']})
               channel=re.search(r'-(alpha|beta|rc)\.[0-9]+$',entry['version'])
@@ -3202,7 +3203,8 @@ jobs:
           entry=json.loads((root/'appcast-entry.json').read_text())
           zipname=e['APP_NAME']+'-'+e['VERSION']+'.app.zip'
           release='https://github.com/'+e['GITHUB_REPOSITORY']+'/releases/tag/'+e['TAG']
-          for key,value in dict(title=e['APP_NAME']+' '+e['VERSION'],version=e['VERSION'],buildNumber=manifest['buildNumber'],releaseUrl=release,assetUrl='https://github.com/'+e['GITHUB_REPOSITORY']+'/releases/download/'+e['TAG']+'/'+zipname,zipLength=(root/zipname).stat().st_size,edSignature=manifest['edSignature'],minimumSystemVersion=e['MINIMUM_SYSTEM_VERSION']).items(): require(entry[key]==value,'appcast entry mismatch: '+key)
+          downloads='https://github.com/'+e['GITHUB_REPOSITORY']+'/releases/download/'+e['TAG']+'/'
+          for key,value in dict(title=e['APP_NAME']+' '+e['VERSION'],version=e['VERSION'],buildNumber=manifest['buildNumber'],releaseUrl=release,releaseNotesUrl=downloads+'RELEASE-NOTES.md',assetUrl=downloads+zipname,zipLength=(root/zipname).stat().st_size,edSignature=manifest['edSignature'],minimumSystemVersion=e['MINIMUM_SYSTEM_VERSION']).items(): require(entry[key]==value,'appcast entry mismatch: '+key)
           validate((root/'appcast.xml').read_text(),entry)
           require((root/'appcast.xml').read_text()==update((Path(e['GITHUB_WORKSPACE'])/'source-original/appcast.xml').read_text(),entry),'appcast differs from frozen source feed')
           if e['NPM_PACK_SCRIPT']:

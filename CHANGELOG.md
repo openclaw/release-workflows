@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Point Sparkle update entries at the published `RELEASE-NOTES.md` asset so update windows show readable release notes instead of the GitHub release page.
+
 - Use Node 26.15.1 for workflow validation, native keychain CI and the default Electron build runtime. Callers can still override `node-version`.
 
 - Reduce final Go CLI release archive sizes with maximum gzip and ZIP compression while preserving signed binary bytes, archive members, and package formats.
