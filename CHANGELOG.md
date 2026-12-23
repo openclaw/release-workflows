@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 1.14.0 - 2026-12-22
+
+**Highlights:** Readable release notes in Sparkle update windows, an opt-in dual-signature release workflow for Peekaboo, patched Node 26 for Electron builds, and smaller Go release archives.
+
 - Point Sparkle update entries at the published `RELEASE-NOTES.md` asset so update windows show readable release notes instead of the GitHub release page.
-
+- Add the opt-in `release-sparkle-app-v2.yml` workflow for stable Peekaboo releases, which binds the published files to a manifest signed with both ML-DSA-87 and P-384 and checks both signatures before publication; existing `release-sparkle-app.yml` callers are unchanged.
 - Use Node 26.15.1 for workflow validation, native keychain CI and the default Electron build runtime. Callers can still override `node-version`.
-
 - Reduce final Go CLI release archive sizes with maximum gzip and ZIP compression while preserving signed binary bytes, archive members, and package formats.
 
 ## 1.13.1 - 2026-12-08
