@@ -57,6 +57,9 @@ for (const archetype of ['go-cli', 'swift-cli', 'electron']) {
   if (['go-cli', 'swift-cli'].includes(archetype)) {
     cases.push({ name: 'replaced signed tag object is rejected', expectedTagObject: 'd'.repeat(40), error: /tag object changed/ });
   }
+  if (archetype === 'swift-cli') {
+    cases.push(...cases.map(test => ({ ...test, armOnly: true, name: 'arm64-only ' + test.name })));
+  }
   if (archetype === 'go-cli') {
     cases.push(
       { name: 'workflow-created tag publishes with producer identity', producer: 'created', valid: true },
@@ -121,9 +124,12 @@ for (const archetype of ['go-cli', 'swift-cli', 'electron']) {
     };
     const testRequire = (name) => name === 'fs' ? {
       readFileSync: (path) => {
-        const architecture = path.includes('/arm64/') ? 'arm64' : 'x86_64';
-        assert.ok(path.includes(`/${architecture}/`));
-        return JSON.stringify({ schemaVersion: 1, repository: 'openclaw/fixture', runId, payloadArtifact: artifact, tag, commit: targetSha, architecture, verdict: 'verified', checksumFilename: 'SHA256SUMS', assetInventory, releaseNotes, sha256sums });
+        const primary = path.includes('/arm64/');
+        const architecture = primary || scenario.armOnly ? 'arm64' : 'x86_64';
+        const verifier = !primary && scenario.armOnly ? 'arm64-secondary' : architecture;
+        const directory = !primary && archetype === 'swift-cli' ? 'second' : architecture;
+        assert.ok(path.includes(`/${directory}/`));
+        return JSON.stringify({ schemaVersion: 1, repository: 'openclaw/fixture', runId, payloadArtifact: artifact, tag, commit: targetSha, architecture, verifier, verdict: 'verified', checksumFilename: 'SHA256SUMS', assetInventory, releaseNotes, sha256sums });
       },
     } : require(name);
     try {
@@ -132,7 +138,7 @@ for (const archetype of ['go-cli', 'swift-cli', 'electron']) {
         : scenario.expectedTagObject ?? (archetype === 'go-cli' ? 'b'.repeat(40) : undefined);
       await execute(github, { repo: repository, runId: Number(runId) }, {
         info() {}, warning() {}, setOutput() {}, setFailed(message) { throw new Error(message); },
-      }, { env: { EXPECTED_TAG_OBJECT: expectedTagObject, CHECKSUM_FILENAME: 'SHA256SUMS', RELEASE_ID: '7', TAG: tag, TARGET_SHA: targetSha, GITHUB_RUN_ID: runId, VERIFICATION_ARTIFACT: artifact, VERIFICATION_PAYLOAD_ARTIFACT: artifact } }, testRequire);
+      }, { env: { MACOS_ARM64_ONLY: String(!!scenario.armOnly), EXPECTED_TAG_OBJECT: expectedTagObject, CHECKSUM_FILENAME: 'SHA256SUMS', RELEASE_ID: '7', TAG: tag, TARGET_SHA: targetSha, GITHUB_RUN_ID: runId, VERIFICATION_ARTIFACT: artifact, VERIFICATION_PAYLOAD_ARTIFACT: artifact } }, testRequire);
     } catch (error) { thrown = error; }
     try {
       if (scenario.valid) {

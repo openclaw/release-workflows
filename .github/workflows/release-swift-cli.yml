@@ -7,6 +7,10 @@ on:
         description: Sign and independently verify protected main without any release writes
         type: boolean
         default: false
+      macos-arm64-only:
+        description: Require an arm64-only CLI and two native verifiers (no helper or Homebrew handoff)
+        type: boolean
+        default: false
       include-helper:
         description: Include the companion dylib in signing and verification
         type: boolean
@@ -93,7 +97,7 @@ on:
         default: version.env
         type: string
       macos-build-script:
-        description: Repo-relative executable that builds universal macOS payloads into OUTPUT_DIR
+        description: Repo-relative executable that builds macOS payloads into OUTPUT_DIR
         required: false
         default: scripts/build-universal.sh
         type: string
@@ -175,6 +179,7 @@ jobs:
       - name: Validate inputs
         id: inputs
         env:
+          MACOS_ARM64_ONLY: ${{ inputs.macos-arm64-only }}
           INCLUDE_HELPER: ${{ inputs.include-helper }}
           INCLUDE_LINUX: ${{ inputs.include-linux }}
           MACOS_RUNNER: ${{ inputs.macos-runner }}
@@ -201,6 +206,10 @@ jobs:
           VERSION_FILE: ${{ inputs.version-file }}
         run: |
           set -euo pipefail
+          if [[ "$MACOS_ARM64_ONLY" == true && ( "$INCLUDE_HELPER" == true || -n "$HOMEBREW_FORMULA" ) ]]; then
+            echo "macos-arm64-only requires include-helper: false and no Homebrew handoff" >&2
+            exit 1
+          fi
           release_version=${VERSION#v}
           [[ "$release_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || {
             echo "version must be SemVer, with optional leading v" >&2
@@ -643,7 +652,7 @@ jobs:
 
   build-macos:
     if: ${{ always() && needs.validate.result == 'success' && (needs.tag.result == 'success' || (inputs.dry_run && needs.tag.result == 'skipped')) }}
-    name: 3a · Build universal Swift payload
+    name: 3a · Build macOS Swift payload
     needs: [validate, tag]
     runs-on: ${{ inputs.macos-runner == 'xcode-27-xlarge' && 'xcode-27-xlarge' || 'xcode-27' }}
     env:
@@ -667,7 +676,7 @@ jobs:
           swift package resolve
           git diff --exit-code -- Package.resolved
           if [[ -n "$PREPARE_SCRIPT" ]]; then "$PREPARE_SCRIPT"; fi
-      - name: Build universal CLI, helper dylib, and resource bundles
+      - name: Build macOS CLI, helper dylib, and resource bundles
         env:
           INCLUDE_HELPER: ${{ inputs.include-helper }}
           REQUIRE_RESOURCE_BUNDLES: ${{ inputs.require-resource-bundles }}
@@ -811,7 +820,7 @@ jobs:
           trap 'rm -f "$p12" "$certificate" "$private_key"' EXIT
           printf '%s' "$P12_BASE64" | base64 --decode >"$p12"
           pkcs12_legacy=0
-          if openssl pkcs12 -help 2>&1 | grep -q -- '-legacy'; then
+          if openssl pkcs12 -help 2>&1 | grep -- '-legacy' >/dev/null; then
             pkcs12_legacy=1
           fi
           extract_pkcs12() {
@@ -852,6 +861,7 @@ jobs:
           rm -f "$p12"
       - name: Sign and notarize exact macOS payload
         env:
+          MACOS_ARM64_ONLY: ${{ inputs.macos-arm64-only }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
@@ -895,10 +905,15 @@ jobs:
             codesign --verify --strict -R="$helper_requirement" "$helper"
           fi
           codesign --verify --strict -R="$cli_requirement" "$cli"
-          [[ " $(lipo -archs "$cli") " == *' arm64 '* && " $(lipo -archs "$cli") " == *' x86_64 '* ]]
+          cli_archs=$(lipo -archs "$cli")
+          if [[ "$MACOS_ARM64_ONLY" == true ]]; then
+            [[ "$cli_archs" == arm64 ]]
+          else
+            [[ " $cli_archs " == *' arm64 '* && " $cli_archs " == *' x86_64 '* ]]
+          fi
           if [[ "$INCLUDE_HELPER" == true ]]; then
             for arch in arm64e arm64 x86_64; do
-              lipo -archs "$helper" | tr ' ' '\n' | grep -Fxq "$arch"
+              lipo -archs "$helper" | tr ' ' '\n' | grep -Fx "$arch" >/dev/null
             done
           fi
           rm -f "$entitlements"
@@ -922,6 +937,7 @@ jobs:
           rm -f "$p8" "$RUNNER_TEMP/notary.json"
       - name: Freeze exact asset inventory and checksums
         env:
+          MACOS_ARM64_ONLY: ${{ inputs.macos-arm64-only }}
           INCLUDE_LINUX: ${{ inputs.include-linux }}
           DRY_RUN: ${{ inputs.dry_run }}
           CHECKSUM_FILENAME: ${{ inputs.checksum-filename }}
@@ -941,10 +957,10 @@ jobs:
             linux_size=$(stat -f '%z' "release-assets/$LINUX_ARCHIVE_NAME")
           fi
           mac_size=$(stat -f '%z' "release-assets/$MACOS_ARCHIVE_NAME")
-          jq -n --argjson includeLinux "$INCLUDE_LINUX" --argjson dryRun "$DRY_RUN" --arg repository "$GITHUB_REPOSITORY" --arg tag "$TAG" --arg commit "$TARGET_SHA" \
+          jq -n --argjson armOnly "$MACOS_ARM64_ONLY" --argjson includeLinux "$INCLUDE_LINUX" --argjson dryRun "$DRY_RUN" --arg repository "$GITHUB_REPOSITORY" --arg tag "$TAG" --arg commit "$TARGET_SHA" \
             --arg mac "$MACOS_ARCHIVE_NAME" --arg macSha "$mac_sha" --argjson macSize "$mac_size" \
             --arg linux "$LINUX_ARCHIVE_NAME" --arg linuxSha "$linux_sha" --argjson linuxSize "$linux_size" \
-            '{schemaVersion:1,repository:$repository,tag:$tag,commit:$commit,dryRun:$dryRun,payloads:[{name:$mac,size:$macSize,sha256:$macSha,target:"darwin_universal"},{name:$linux,size:$linuxSize,sha256:$linuxSha,target:"linux_amd64"}]} | .payloads |= (if $includeLinux then . else [.[0]] end)' \
+            '{schemaVersion:1,repository:$repository,tag:$tag,commit:$commit,dryRun:$dryRun,payloads:[{name:$mac,size:$macSize,sha256:$macSha,target:(if $armOnly then "darwin_arm64" else "darwin_universal" end)},{name:$linux,size:$linuxSize,sha256:$linuxSha,target:"linux_amd64"}]} | .payloads |= (if $includeLinux then . else [.[0]] end)' \
             >release-assets/ASSET-INVENTORY.json
           (
             cd release-assets
@@ -1039,15 +1055,17 @@ jobs:
 
   verify:
     if: ${{ always() && needs.validate.result == 'success' && needs.sign.result == 'success' && (needs.draft.result == 'success' || (inputs.dry_run && needs.draft.result == 'skipped')) }}
-    name: 5 · Independent Swift verify (${{ matrix.arch }})
+    name: 5 · Independent Swift verify (${{ matrix.verifier }})
     needs: [validate, sign, draft]
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
+            verifier: arm64
             runner: ${{ inputs.verify-arm64-runner == 'xcode-27-xlarge' && 'xcode-27-xlarge' || 'xcode-27' }}
-          - arch: x86_64
+          - arch: ${{ inputs.macos-arm64-only && 'arm64' || 'x86_64' }}
+            verifier: ${{ inputs.macos-arm64-only && 'arm64-secondary' || 'x86_64' }}
             runner: xcode-27
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -1059,6 +1077,7 @@ jobs:
           name: ${{ needs.sign.outputs.artifact-name }}
       - name: Verify exact Swift inventory, signatures, architectures, and notarization
         env:
+          MACOS_ARM64_ONLY: ${{ inputs.macos-arm64-only }}
           INCLUDE_HELPER: ${{ inputs.include-helper }}
           INCLUDE_LINUX: ${{ inputs.include-linux }}
           REQUIRE_RESOURCE_BUNDLES: ${{ inputs.require-resource-bundles }}
@@ -1068,6 +1087,7 @@ jobs:
           BINARY_NAME: ${{ inputs.binary-name }}
           CHECKSUM_FILENAME: ${{ inputs.checksum-filename }}
           EXPECTED_ARCH: ${{ matrix.arch }}
+          VERIFIER: ${{ matrix.verifier }}
           HELPER_IDENTIFIER: ${{ inputs.helper-identifier }}
           HELPER_NAME: ${{ inputs.helper-name }}
           LINUX_ARCHIVE_NAME: ${{ inputs.linux-archive-name }}
@@ -1087,10 +1107,10 @@ jobs:
           tar -xzf swift-release-assets.tar.gz
           cd release-assets
           shasum -a 256 -c "$CHECKSUM_FILENAME"
-          jq -e --argjson includeLinux "$INCLUDE_LINUX" --argjson dryRun "$DRY_RUN" --arg repo "$GITHUB_REPOSITORY" --arg tag "$TAG" --arg commit "$TARGET_SHA" '
+          jq -e --argjson armOnly "$MACOS_ARM64_ONLY" --argjson includeLinux "$INCLUDE_LINUX" --argjson dryRun "$DRY_RUN" --arg repo "$GITHUB_REPOSITORY" --arg tag "$TAG" --arg commit "$TARGET_SHA" '
             .schemaVersion == 1 and .repository == $repo and .tag == $tag and .commit == $commit and
             .dryRun == $dryRun and
-            ([.payloads[].target] | sort) == (if $includeLinux then ["darwin_universal","linux_amd64"] else ["darwin_universal"] end)
+            ([.payloads[].target] | sort) == ([(if $armOnly then "darwin_arm64" else "darwin_universal" end)] + (if $includeLinux then ["linux_amd64"] else [] end))
           ' ASSET-INVENTORY.json >/dev/null
           unzip -q "$MACOS_ARCHIVE_NAME" -d macos
           [[ -z "$(find macos -type l -print -quit)" ]]
@@ -1110,9 +1130,14 @@ jobs:
           if [[ "$INCLUDE_HELPER" == true ]]; then codesign --verify --strict -R="$helper_requirement" "$helper"; fi
           codesign --verify --strict --check-notarization -R=notarized "$cli"
           if [[ "$INCLUDE_HELPER" == true ]]; then codesign --verify --strict --check-notarization -R=notarized "$helper"; fi
-          [[ " $(lipo -archs "$cli") " == *' arm64 '* && " $(lipo -archs "$cli") " == *' x86_64 '* ]]
+          cli_archs=$(lipo -archs "$cli")
+          if [[ "$MACOS_ARM64_ONLY" == true ]]; then
+            [[ "$cli_archs" == arm64 ]]
+          else
+            [[ " $cli_archs " == *' arm64 '* && " $cli_archs " == *' x86_64 '* ]]
+          fi
           if [[ "$INCLUDE_HELPER" == true ]]; then
-            for arch in arm64e arm64 x86_64; do lipo -archs "$helper" | tr ' ' '\n' | grep -Fxq "$arch"; done
+            for arch in arm64e arm64 x86_64; do lipo -archs "$helper" | tr ' ' '\n' | grep -Fx "$arch" >/dev/null; done
           fi
           unset GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN ACTIONS_RUNTIME_URL ACTIONS_RESULTS_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
           if (( $(sw_vers -productVersion | cut -d. -f1) >= MINIMUM_MACOS_VERSION )); then
@@ -1129,18 +1154,18 @@ jobs:
           tar -xzf "$LINUX_ARCHIVE_NAME" -C linux
           linux_cli=$(find linux -type f -name "$BINARY_NAME" -perm -111 -print -quit)
           [[ -n "$linux_cli" ]]
-          file "$linux_cli" | grep -Eq 'ELF.*x86-64'
+          file "$linux_cli" | grep -E 'ELF.*x86-64' >/dev/null
           fi
           jq -n --arg repository "$GITHUB_REPOSITORY" --arg runId "$GITHUB_RUN_ID" \
             --arg payloadArtifact "${{ needs.sign.outputs.artifact-name }}" \
-            --arg tag "$TAG" --arg commit "$TARGET_SHA" --arg architecture "$EXPECTED_ARCH" \
+            --arg tag "$TAG" --arg commit "$TARGET_SHA" --arg architecture "$EXPECTED_ARCH" --arg verifier "$VERIFIER" \
             --rawfile assetInventory ASSET-INVENTORY.json --rawfile sha256sums "$CHECKSUM_FILENAME" --rawfile releaseNotes RELEASE-NOTES.md \
-            '{schemaVersion:1,repository:$repository,runId:$runId,payloadArtifact:$payloadArtifact,tag:$tag,commit:$commit,architecture:$architecture,verdict:"verified",assetInventory:$assetInventory,sha256sums:$sha256sums,releaseNotes:$releaseNotes}' \
+            '{schemaVersion:1,repository:$repository,runId:$runId,payloadArtifact:$payloadArtifact,tag:$tag,commit:$commit,architecture:$architecture,verifier:$verifier,verdict:"verified",assetInventory:$assetInventory,sha256sums:$sha256sums,releaseNotes:$releaseNotes}' \
             >verified-swift-attestation.json
       - name: Upload verified Swift attestation
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verified-swift-${{ matrix.arch }}-${{ needs.sign.outputs.artifact-name }}
+          name: verified-swift-${{ matrix.verifier }}-${{ needs.sign.outputs.artifact-name }}
           path: release-assets/verified-swift-attestation.json
           if-no-files-found: error
           retention-days: 30
@@ -1161,15 +1186,16 @@ jobs:
         with:
           name: verified-swift-arm64-${{ needs.sign.outputs.artifact-name }}
           path: attestations/arm64
-      - name: Download x86_64 attestation
+      - name: Download second attestation
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: verified-swift-x86_64-${{ needs.sign.outputs.artifact-name }}
-          path: attestations/x86_64
+          name: verified-swift-${{ inputs.macos-arm64-only && 'arm64-secondary' || 'x86_64' }}-${{ needs.sign.outputs.artifact-name }}
+          path: attestations/second
       - name: Bind draft bytes and publish
         id: publish
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          MACOS_ARM64_ONLY: ${{ inputs.macos-arm64-only }}
           EXPECTED_TAG_OBJECT: ${{ needs.validate.outputs.tag-object-sha }}
           CHECKSUM_FILENAME: ${{ inputs.checksum-filename }}
           RELEASE_ID: ${{ needs.draft.outputs.release-id }}
@@ -1181,17 +1207,13 @@ jobs:
             const crypto = require('crypto');
             const fs = require('fs');
             const releaseId = Number(process.env.RELEASE_ID);
-            const paths = {
-              arm64: 'attestations/arm64/verified-swift-attestation.json',
-              x86_64: 'attestations/x86_64/verified-swift-attestation.json',
+            const armOnly = process.env.MACOS_ARM64_ONLY === 'true';
+            const second = armOnly ? 'arm64-secondary' : 'x86_64';
+            const attestations = {
+              arm64: JSON.parse(fs.readFileSync('attestations/arm64/verified-swift-attestation.json', 'utf8')),
+              [second]: JSON.parse(fs.readFileSync('attestations/second/verified-swift-attestation.json', 'utf8')),
             };
-            const attestations = Object.fromEntries(
-              Object.entries(paths).map(([architecture, file]) => [
-                architecture,
-                JSON.parse(fs.readFileSync(file, 'utf8')),
-              ]),
-            );
-            for (const [architecture, attestation] of Object.entries(attestations)) {
+            for (const [verifier, attestation] of Object.entries(attestations)) {
               const expected = {
                 schemaVersion: 1,
                 repository: `${context.repo.owner}/${context.repo.repo}`,
@@ -1199,16 +1221,17 @@ jobs:
                 payloadArtifact: process.env.VERIFICATION_ARTIFACT,
                 tag: process.env.TAG,
                 commit: process.env.TARGET_SHA,
-                architecture,
+                architecture: armOnly ? 'arm64' : verifier,
+                verifier,
                 verdict: 'verified',
               };
               for (const [field, value] of Object.entries(expected))
                 if (attestation[field] !== value)
-                  throw new Error(`${architecture} attestation ${field} mismatch`);
+                  throw new Error(`${verifier} attestation ${field} mismatch`);
             }
             for (const field of ['assetInventory', 'sha256sums', 'releaseNotes']) {
-              if (attestations.arm64[field] !== attestations.x86_64[field])
-                throw new Error(`architecture ${field} disagreement`);
+              if (attestations.arm64[field] !== attestations[second][field])
+                throw new Error(`verifier ${field} disagreement`);
             }
             const checksumLines = attestations.arm64.sha256sums.trimEnd().split('\n');
             const expectedDigests = new Map();
