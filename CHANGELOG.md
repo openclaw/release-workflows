@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Swift CLI callers can opt into arm64-only macOS releases with two independent native verifiers using `macos-arm64-only: true`.
+
 ## 1.14.0 - 2026-12-22
 
 **Highlights:** Readable release notes in Sparkle update windows, an opt-in dual-signature release workflow for Peekaboo, patched Node 26 for Electron builds, and smaller Go release archives.

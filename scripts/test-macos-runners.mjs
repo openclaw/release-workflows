@@ -33,13 +33,19 @@ for (const file of ['release-go-cli.yml', 'release-swift-cli.yml', 'release-elec
   const job = loadWorkflow(file).jobs.verify;
   const scripts = job.steps.map(s => s.run ?? '').join('\n');
   assert.match(scripts, /if ! arch -x86_64 \/usr\/bin\/true; then\n\s+sudo softwareupdate --install-rosetta --agree-to-license\n\s+fi\n\s+arch -x86_64 \/usr\/bin\/true/);
-  assert.ok(job.strategy.matrix.include.some(row => row.arch === 'x86_64' && row.runner === 'xcode-27'));
+  assert.ok(job.strategy.matrix.include.some(row => runner(row.arch, {}) === 'x86_64' && row.runner === 'xcode-27'));
 }
 const sparkle = loadWorkflow('release-sparkle-app.yml').jobs;
 assert.deepEqual(sparkle.verify.strategy.matrix.include.map(row => row.verifier), ['arm64', 'x86_64', 'runtime-audit']);
 assert.match(JSON.stringify(sparkle.verify), /matrix.verifier/);
 const swift = loadWorkflow('release-swift-cli.yml');
-const build = swift.jobs['build-macos'].steps.find(s => s.name === 'Build universal CLI, helper dylib, and resource bundles').run;
+for (const armOnly of [false, true]) {
+  const options = { 'macos-arm64-only': armOnly };
+  const rows = swift.jobs.verify.strategy.matrix.include;
+  assert.deepEqual(rows.map(row => runner(row.arch, options)), ['arm64', armOnly ? 'arm64' : 'x86_64']);
+  assert.deepEqual(rows.map(row => runner(row.verifier, options)), ['arm64', armOnly ? 'arm64-secondary' : 'x86_64']);
+}
+const build = swift.jobs['build-macos'].steps.find(s => s.name === 'Build macOS CLI, helper dylib, and resource bundles').run;
 const deployment = build.split('OUTPUT_DIR="$output" python3 - <<\'PY\'\n')[1].split('\nPY')[0];
 for (const [load, accepted] of [
   ['Load command 0\n cmd LC_BUILD_VERSION\n platform 1\n minos 14.0\n', true],

@@ -48,7 +48,7 @@ for (const build of [buildMac, buildLinux]) {
 assert.match(buildMac, /CODESIGN_IDENTITY=-/);
 assert.match(buildMac, /at least one resource bundle is required/);
 assert.match(buildLinux, /defaults:\n\s+run:\n\s+shell: bash/);
-assert.match(sign, /openssl pkcs12 -help.*grep -q -- '-legacy'/s);
+assert.match(sign, /openssl pkcs12 -help.*grep -- '-legacy'/s);
 assert.match(sign, /pkcs12_legacy=0/);
 assert.match(sign, /pkcs12_legacy=1/);
 assert.match(sign, /extract_pkcs12\(\)/);
