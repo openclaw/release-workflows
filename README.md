@@ -190,7 +190,7 @@ Only one required reviewer must approve. If Peter dispatches and is the sole rev
 | `sparkle-public-key` | Required canonical base64 32-byte Ed25519 public key, exactly matching `SUPublicEDKey`. |
 | `appcast-feed-url` | Required HTTPS URL, exactly matching `SUFeedURL`. |
 | `appcast-path` | `appcast.xml`; tracked source feed and closeout destination. |
-| `sparkle-version` | `2.10.0`; accepts `2.10.0` or `2.10.1`, the versions with a workflow-owned release-archive SHA-256 entry. Match the app's resolved Sparkle package. |
+| `sparkle-version` | `2.10.0`; accepts `2.10.0`, `2.10.1` or `2.11.1`, the versions with a workflow-owned release-archive SHA-256 entry. Match the app's resolved Sparkle package. |
 | `dmg-background` | Required tracked PNG path, with pixel dimensions equal to the layout window. |
 | `dmg-layout` | Required data-only JSON schema below. No caller Python/settings/hooks run. |
 | `cli-build-script` | Empty disables standalone CLI; otherwise emits only the binary and companion `.dylib` files in `dist/sparkle-cli/`. |
@@ -403,6 +403,8 @@ Run:
 ```sh
 scripts/validate-workflows.sh
 ```
+
+Both Sparkle workflows share the archive pins in `scripts/sync-pqc-workflow-tools.py`. Verify the official `Sparkle-<version>.tar.xz` against the GitHub release digest before adding its SHA-256 to `SPARKLE_ARCHIVES`. SwiftPM uses a separate ZIP with its own checksum. Run `python3 scripts/sync-pqc-workflow-tools.py` to regenerate the input checks and download cases, then run it with `--check` to verify the copies.
 
 The shell entry point orchestrates actionlint, executable regression tests and safe YAML loading. `scripts/validate-workflow-contracts.py` checks the release job topology, permissions, required controls and action pins; run it from the repository root for focused contract validation. Both validation entry points are code-owned with the workflow sources.
 
