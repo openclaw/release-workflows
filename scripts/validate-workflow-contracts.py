@@ -4,7 +4,8 @@
 from pathlib import Path
 import re
 
-workflow_paths = sorted(Path('.github/workflows').glob('*.y*ml')) + sorted(Path('examples').glob('*.y*ml'))
+workflow_paths = sorted(path for directory in (Path('.github/workflows'), Path('examples'))
+                        for path in directory.rglob('*') if path.is_file() and path.suffix in ('.yaml', '.yml'))
 workflow = Path('.github/workflows/release-go-cli.yml').read_text()
 required_jobs = ['validate', 'tag', 'build', 'build-split', 'merge-builds', 'sign', 'rebuild', 'compare', 'draft', 'verify', 'publish', 'handoff', 'closeout']
 for job in required_jobs:
@@ -343,16 +344,32 @@ import json
 import subprocess
 
 parsed_workflows = json.loads(subprocess.check_output([
-    'ruby', '-rpsych', '-rjson', '-e',
-    'puts JSON.generate(ARGV.to_h { |path| [path, Psych.safe_load(File.read(path), aliases: false)] })',
+    'ruby', '-rpsych', '-rjson', '-e', r"""
+      def pairs(node)
+        node.mapping? ? node.children.each_slice(2) : []
+      end
+      documents = ARGV.to_h do |path|
+        source = File.read(path)
+        document = Psych.safe_load(source, aliases: false)
+        pairs(Psych.parse(source).root).each do |key, jobs|
+          next unless key.scalar? && key.value.casecmp?('jobs')
+          pairs(jobs).each do |name, job|
+            pairs(job).each do |field, reference|
+              next unless field.scalar? && field.value.casecmp?('uses') && reference.scalar?
+              uses = reference.value.strip
+              next unless uses.match?(%r{\Aopenclaw/release-workflows/}i)
+              unless uses.match?(/\A[^@]+@[0-9a-f]{40}\z/)
+                abort "#{path}: #{name.value} uses an unpinned shared release workflow: #{uses}"
+              end
+            end
+          end
+        end
+        [path, document]
+      end
+      puts JSON.generate(documents)
+    """,
     *map(str, workflow_paths),
 ], text=True))
-
-for path, document in parsed_workflows.items():
-    for name, job in document.get('jobs', {}).items():
-        uses = job.get('uses', '')
-        if uses.lower().startswith('openclaw/release-workflows/') and not re.fullmatch(r'[^@]+@[0-9a-f]{40}', uses):
-            raise SystemExit(f'{path}: {name} uses an unpinned shared release workflow: {uses}')
 
 
 # Sparkle adds an environment approval gate before the existing publication boundary.
