@@ -63,22 +63,31 @@ test('protected source and tag-event guards freeze the intended commit', async (
   for (const guard of ['EXPECTED_TAG_OBJECT', 'tag disappeared after validation', 'tag object changed after validation', 'tag appeared after validation']) assert.ok(freeze.includes(guard));
 });
 
+for (const filename of ['release-sparkle-app.yml', 'release-sparkle-app-v2.yml']) {
+  test(filename + ' accepts only checksum-pinned Sparkle archives in every contract', () => {
+    const workflow = loadWorkflow(filename);
+    const inputs = (workflow.on ?? workflow.true).workflow_call.inputs;
+    assert.equal(inputs['sparkle-version'].default, '2.10.0');
+    const install = workflowStep(workflow, 'sign', 'name', 'Install checksum-pinned release tools').run;
+    const pins = [...install.matchAll(/^\s*([0-9.]+)\) sha=([a-f0-9]{64}) ;;$/gm)].map(m => m.slice(1));
+    assert.deepEqual(pins, [
+      ['2.10.0', 'c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c'],
+      ['2.10.1', '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27'],
+      ['2.11.1', 'd1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98'],
+    ]);
+    const runs = Object.values(workflow.jobs).flatMap(job => (job.steps ?? []).map(s => s.run ?? ''));
+    const gates = runs.flatMap(run => [...run.matchAll(/require\(e\['SPARKLE_VERSION'\] in \(([^)]*)\)/g)]);
+    assert.equal(gates.length, 5);
+    for (const gate of gates) {
+      assert.deepEqual([...gate[1].matchAll(/'([^']+)'/g)].map(x => x[1]), pins.map(([version]) => version));
+    }
+    assert.match(install, /\*\) echo 'unsupported checksum-pinned Sparkle version' >&2; exit 1 ;;/);
+    assert.ok(install.indexOf('shasum -a 256 -c -') >= 0 && install.indexOf('shasum -a 256 -c -') < install.indexOf('tar -xf'));
+  });
+}
+
 test('signer pins tool checksums, private seed file permissions, and always-run cleanup', () => {
   const install = step('sign', 'Install checksum-pinned release tools').run;
-  const pins = Object.fromEntries([...install.matchAll(/^\s*([0-9.]+)\) sha=([a-f0-9]{64}) ;;$/gm)].map(m => [m[1], m[2]]));
-  assert.deepEqual(pins, {
-    '2.10.0': 'c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c',
-    '2.10.1': '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27',
-  });
-  // Every Sparkle version the input contract accepts must have a pinned archive digest.
-  const runs = Object.values(w.jobs).flatMap(job => (job.steps ?? []).map(s => s.run ?? ''));
-  const gates = runs.flatMap(run => [...run.matchAll(/require\(e\['SPARKLE_VERSION'\][^\n]*/g)].map(m => m[0]));
-  assert.ok(gates.length > 0);
-  for (const gate of gates) {
-    const accepted = gate.match(/^require\(e\['SPARKLE_VERSION'\] in \(([^)]*)\)/);
-    assert.ok(accepted, gate);
-    assert.deepEqual([...accepted[1].matchAll(/'([^']+)'/g)].map(x => x[1]).sort(), Object.keys(pins).sort(), gate);
-  }
   assert.match(install, /--require-hashes/);
   assert.match(install, /--only-binary=:all:/);
   assert.equal((install.match(/--hash=sha256:[a-f0-9]{64}/g) ?? []).length, 3);

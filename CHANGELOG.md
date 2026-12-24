@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Both Sparkle app workflows accept checksum-pinned 2.11.1 tools alongside 2.10.0 and 2.10.1. The default remains 2.10.0.
 - Swift CLI callers can opt into arm64-only macOS releases with two independent native verifiers using `macos-arm64-only: true`.
 
 ## 1.14.0 - 2026-12-22

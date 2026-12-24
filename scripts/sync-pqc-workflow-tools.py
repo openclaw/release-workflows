@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind the runtime source loader to complete reviewed canonical source."""
+"""Sync shared Sparkle pins, the reviewed runtime source loader and checkout helpers."""
 import argparse
 import hashlib
 import json
@@ -10,6 +10,11 @@ import stat
 ROOT=Path(__file__).resolve().parent.parent
 FILES=('release.py','policy.json','provider-lock.json','build-provider.sh')
 EXPECTED_COPIES=9
+SPARKLE_ARCHIVES = {
+    '2.10.0': 'c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c',
+    '2.10.1': '1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27',
+    '2.11.1': 'd1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98',
+}
 BOOTSTRAP_TEMPLATE=r'''// BEGIN PQC-SOURCE-BOOTSTRAP
 const crypto=require('node:crypto'),{execFileSync}=require('node:child_process');
 const files=__SOURCE_MANIFEST__;
@@ -139,10 +144,35 @@ def synchronize_credentials(text,expected):
         text=lifecycle.sub(credential_replacement,text)
     return text
 
+def synchronize_sparkle_pins(text):
+    versions = ','.join(map(repr, SPARKLE_ARCHIVES))
+    gate = r"require\(e\['SPARKLE_VERSION'\] in \([^)\n]+\), 'unsupported checksum-pinned Sparkle version'\)"
+    text, count = re.subn(gate, f"require(e['SPARKLE_VERSION'] in ({versions}), 'unsupported checksum-pinned Sparkle version')", text)
+    if count != 5:
+        raise ValueError('unexpected Sparkle contract count')
+
+    cases = r'(?m)^( +)case "\$SPARKLE_VERSION" in\n(?:\1  [0-9.]+\) sha=[a-f0-9]{64} ;;\n)+(?=\1  \*\) )'
+    def render(match):
+        indent = match[1]
+        return indent + 'case "$SPARKLE_VERSION" in\n' + ''.join(
+            f'{indent}  {version}) sha={digest} ;;\n' for version, digest in SPARKLE_ARCHIVES.items())
+    text, count = re.subn(cases, render, text)
+    if count != 1:
+        raise ValueError('unexpected Sparkle archive case count')
+    return text
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--check',action='store_true');a=p.parse_args()
-    path=ROOT/'.github/workflows/release-sparkle-app-v2.yml';old=path.read_text();new=synchronize(old,a.check)
-    if not a.check and new!=old:path.write_text(new)
+    for name in ('release-sparkle-app.yml', 'release-sparkle-app-v2.yml'):
+        path = ROOT / '.github/workflows' / name
+        old = path.read_text()
+        new = synchronize_sparkle_pins(old)
+        if name == 'release-sparkle-app-v2.yml':
+            new = synchronize(new, a.check)
+        if old != new:
+            if a.check:
+                raise SystemExit('stale Sparkle tools in ' + name)
+            path.write_text(new)
     path=ROOT/'.github/workflows/ci.yml';old=path.read_text();new=synchronize_credentials(old,6)
     if a.check:assert new==old,'stale CI checkout lifecycle source'
     elif new!=old:path.write_text(new)
