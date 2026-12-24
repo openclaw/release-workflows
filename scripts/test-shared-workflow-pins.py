@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copytree(ROOT / 'examples', root / 'examples')
     for relative, jobs in [
         ('examples/quoted.yml', 'jobs:\n  release:\n    "uses": {callee}@{ref}\n'),
+        ('examples/.yml', 'jobs:\n  release:\n    uses: {callee}@{ref}\n'),
+        ('examples/float.yml', 'env:\n  MISSING_VALUE: .nan\njobs:\n  release:\n    uses: {callee}@{ref}\n'),
         ('examples/case.yml', 'JOBS:\n  release:\n    USES: {callee}@{ref}\n'),
         ('examples/typed-ids.yml', 'jobs:\n  on:\n    uses: {callee}@{ref}\n  yes:\n    uses: {callee}@{pin}\n'),
         ('examples/nested/caller.yml', 'jobs:\n  release:\n    uses: {callee}@{ref}\n'),

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 workflow_paths = sorted(path for directory in (Path('.github/workflows'), Path('examples'))
-                        for path in directory.rglob('*') if path.is_file() and path.suffix in ('.yaml', '.yml'))
+                        for path in directory.rglob('*') if path.is_file() and path.name.endswith(('.yaml', '.yml')))
 workflow = Path('.github/workflows/release-go-cli.yml').read_text()
 required_jobs = ['validate', 'tag', 'build', 'build-split', 'merge-builds', 'sign', 'rebuild', 'compare', 'draft', 'verify', 'publish', 'handoff', 'closeout']
 for job in required_jobs:
@@ -348,7 +348,9 @@ parsed_workflows = json.loads(subprocess.check_output([
       def pairs(node)
         node.mapping? ? node.children.each_slice(2) : []
       end
-      documents = ARGV.to_h do |path|
+      sparkle_paths = %w[.github/workflows/release-sparkle-app.yml examples/release-sparkle-app-caller.yml .github/workflows/release-sparkle-app-v2.yml]
+      documents = {}
+      ARGV.each do |path|
         source = File.read(path)
         document = Psych.safe_load(source, aliases: false)
         pairs(Psych.parse(source).root).each do |key, jobs|
@@ -364,7 +366,7 @@ parsed_workflows = json.loads(subprocess.check_output([
             end
           end
         end
-        [path, document]
+        documents[path] = document if sparkle_paths.include?(path)
       end
       puts JSON.generate(documents)
     """,
