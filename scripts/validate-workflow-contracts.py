@@ -339,6 +339,11 @@ unpinned = re.findall(r'^\s*uses:\s+(?:actions|goreleaser)/[^@\n]+@(v\d+|main|ma
 if unpinned:
     raise SystemExit(f'unpinned action references: {unpinned}')
 
+shared_refs = re.findall(r'''^\s*uses:\s+['"]?openclaw/release-workflows/[^@\s]+@([^\s#'"]+)''', all_workflows, re.MULTILINE)
+for ref in shared_refs:
+    if not re.fullmatch(r'[0-9a-f]{40}', ref):
+        raise SystemExit(f'unpinned shared release workflow: {ref}')
+
 
 # Sparkle adds an environment approval gate before the existing publication boundary.
 import json
