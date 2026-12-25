@@ -24,6 +24,6 @@ Changes to compatible inputs, secrets, outputs, asset contracts, or trust policy
    git push --force-with-lease=refs/tags/v1:$old_v1 origin refs/tags/v1
    ```
 
-   Verify remote `v1^{}` equals the version tag's commit. Keep the visible checkout clean on `main` and pull with `--ff-only`.
+   Verify remote `v1^{}` equals the version tag's commit. Update callers through reviewed pull requests that pin the full commit SHA. Keep the visible checkout clean on `main` and pull with `--ff-only`.
 
 No npm package, npm credentials, signing certificate, or deployment is involved in releasing this repository. Consumers configure their own npm trusted publisher and optional tap token; the reusable workflows do not accept npm tokens. No local artifact-publishing fallback is maintained.

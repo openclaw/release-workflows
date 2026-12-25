@@ -66,5 +66,6 @@ ruby -e '
 ' "${workflow_files[@]}"
 
 python3 scripts/validate-workflow-contracts.py
+python3 scripts/test-shared-workflow-pins.py
 
 echo "workflow validation passed (${#workflow_files[@]} files)"
