@@ -398,8 +398,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag-object-sha: ${{ steps.freeze.outputs.tag-object-sha }}
     steps:
       - name: Create or reuse exact annotated tag
+        id: freeze
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           EXPECTED_TAG_OBJECT: ${{ needs.validate.outputs.tag-object-sha }}
@@ -426,6 +429,7 @@ jobs:
               });
               if (tag.data.object.type !== 'commit' || tag.data.object.sha !== process.env.TARGET_SHA)
                 throw new Error('release tag target changed');
+              core.setOutput('tag-object-sha', process.env.EXPECTED_TAG_OBJECT);
               return;
             }
             if (existing) throw new Error('release tag appeared after validation');
@@ -446,6 +450,7 @@ jobs:
               ref: `refs/tags/${process.env.TAG}`,
               sha: tag.data.sha,
             });
+            core.setOutput('tag-object-sha', tag.data.sha);
 
   build-server:
     name: 3a · Build Go server assets
@@ -459,6 +464,16 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.validate.outputs.target-sha }}
           fetch-depth: 0
+      - name: Verify frozen release tag
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          TAG_OBJECT_SHA: ${{ needs.tag.outputs.tag-object-sha }}
+          TARGET_SHA: ${{ needs.validate.outputs.target-sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          [[ "$(git rev-parse --verify "refs/tags/$TAG")" == "$TAG_OBJECT_SHA" ]]
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -513,7 +528,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.target-sha }}
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
+      - name: Verify frozen release tag
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          TAG_OBJECT_SHA: ${{ needs.tag.outputs.tag-object-sha }}
+          TARGET_SHA: ${{ needs.validate.outputs.target-sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          [[ "$(git rev-parse --verify "refs/tags/$TAG")" == "$TAG_OBJECT_SHA" ]]
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: ${{ inputs.pnpm-version }}
@@ -554,7 +579,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.target-sha }}
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
+      - name: Verify frozen release tag
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          TAG_OBJECT_SHA: ${{ needs.tag.outputs.tag-object-sha }}
+          TARGET_SHA: ${{ needs.validate.outputs.target-sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          [[ "$(git rev-parse --verify "refs/tags/$TAG")" == "$TAG_OBJECT_SHA" ]]
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: ${{ inputs.pnpm-version }}
