@@ -46,12 +46,13 @@ test('production input validator rejects path, layout, version, secret and check
   Object.assign(base, { VERSION: '1.2.3', REPOSITORY_TYPE: 'openclaw', APP_NAME: 'Fixture', BUNDLE_IDENTIFIER: 'org.example.fixture', MINIMUM_SYSTEM_VERSION: '15.0', APP_BUILD_SCRIPT: 'scripts/build.sh', APP_ENTITLEMENTS: 'app.plist', SPARKLE_PUBLIC_KEY: Buffer.alloc(32, 1).toString('base64'), APPCAST_FEED_URL: 'https://example.test/feed.xml', DMG_BACKGROUND: 'assets/background.png', DMG_LAYOUT: JSON.stringify({ 'window-size': [720, 460], 'icon-size': 128, 'app-position': [180, 230], 'applications-position': [540, 230], 'volume-name': 'Fixture' }), GITHUB_OUTPUT: join(root, 'outputs') });
   const run = (patch) => spawnSync('python3', ['contract.py'], { cwd: root, env: { ...base, ...patch, PATH: process.env.PATH }, encoding: 'utf8' });
   assert.equal(run({}).status, 0);
-  for (const version of ['2.10.0', '2.10.1']) assert.equal(run({ SPARKLE_VERSION: version }).status, 0, version);
+  for (const version of ['2.10.0', '2.10.1', '2.11.1']) assert.equal(run({ SPARKLE_VERSION: version }).status, 0, version);
   for (const patch of [
     { APP_ENTITLEMENTS: '../unsafe' }, { APPCAST_PATH: '.' }, { APP_BUILD_SCRIPT: 'foo/../bad' },
     { CHECKSUM_FILENAME: 'Appcast.XML' }, { CHECKSUM_FILENAME: 'Fixture-1.2.3.app.zip' }, { CHECKSUM_FILENAME: 'hashes.' },
     { VERSION: '1.2.3-nightly.1' }, { VERSION: '01.2.3' }, { MINIMUM_SYSTEM_VERSION: '16.0' },
-    { SPARKLE_VERSION: 'latest' }, { SPARKLE_VERSION: '2.10.2' }, { SPARKLE_PUBLIC_KEY: 'bad' }, { APPCAST_FEED_URL: 'http://example.test/feed.xml' },
+    { SPARKLE_VERSION: 'latest' }, { SPARKLE_VERSION: '2.10.2' }, { SPARKLE_VERSION: '2.11.0' }, { SPARKLE_VERSION: '2.11.2' },
+    { SPARKLE_PUBLIC_KEY: 'bad' }, { APPCAST_FEED_URL: 'http://example.test/feed.xml' },
     { CLI_BUILD_SCRIPT: 'scripts/cli.sh' }, { NPM_PACK_SCRIPT: 'scripts/pack.sh' },
     { CI_CHECK_EVENTS: '["push","push"]' }, { CLI_SMOKE_ARGS: '--help' },
     { DMG_LAYOUT: '{}' }, { DMG_LAYOUT: base.DMG_LAYOUT.replace('128', 'true') },
@@ -101,11 +102,16 @@ test('appcast uses escaped element-form minimum, rejects duplicates and non-mono
 from appcast import update,validate
 import xml.etree.ElementTree as ET
 xml='<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Fixture</title></channel></rss>'
-entry=dict(title='A & B <App>',version='1.2.3',buildNumber='12',minimumSystemVersion='15.0',releaseUrl='https://example.test/?a=1&b=2',assetUrl='https://example.test/a.zip?a=1&b=2',zipLength=55,edSignature='a+b/==',pubDate='Thu, 01 Oct 2026 00:00:00 +0000')
+entry=dict(title='A & B <App>',version='1.2.3',buildNumber='12',minimumSystemVersion='15.0',releaseUrl='https://example.test/?a=1&b=2',releaseNotesUrl='https://example.test/RELEASE-NOTES.md?a=1&b=2',assetUrl='https://example.test/a.zip?a=1&b=2',zipLength=55,edSignature='a+b/==',pubDate='Thu, 01 Oct 2026 00:00:00 +0000')
 result=update(xml,entry)
 assert '<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>' in result
 assert 'A &amp; B &lt;App&gt;' in result
+item=ET.fromstring(result).find('./channel/item')
+assert item.findtext('link')==entry['releaseUrl']
+assert item.findtext('{http://www.andymatuschak.org/xml-namespaces/sparkle}releaseNotesLink')==entry['releaseNotesUrl']
 validate(result,entry)
+try: validate(result.replace('RELEASE-NOTES.md','OTHER.md'),entry); raise AssertionError('wrong release-notes link accepted')
+except ValueError: pass
 for candidate in [entry,dict(entry,version='1.2.4',buildNumber='12'),dict(entry,version='1.2.4',buildNumber='11'),dict(entry,buildNumber='0')]:
     try: update(result,candidate); raise AssertionError('accepted invalid appcast')
     except ValueError: pass
@@ -117,6 +123,25 @@ for invalid in ['<!DOCTYPE rss [<!ENTITY bad "bad">]>'+xml,xml.replace('</channe
     try: update(invalid,entry); raise AssertionError('bad XML accepted')
     except ValueError: pass
 `);
+});
+
+test('package and verify jobs link release notes to the published Markdown asset', () => {
+  for (const name of ['release-sparkle-app.yml', 'release-sparkle-app-v2.yml']) {
+    const steps = Object.values(loadWorkflow(name).jobs).flatMap((job) => job.steps ?? []);
+    const producers = steps.filter((step) => step.run?.includes('releaseNotesUrl='));
+    assert.equal(producers.length, 2, `${name} must bind the notes link when packaging and verifying`);
+    for (const { run } of producers) {
+      const release = run.match(/^ *(release=.*)$/m)[1];
+      const downloads = run.match(/^ *(downloads=.*)$/m)[1];
+      const notes = run.match(/releaseNotesUrl=([^,]+),/)[1];
+      python(`e={'GITHUB_REPOSITORY':'openclaw/fixture','TAG':'v1.2.3'}
+${release}
+${downloads}
+assert release=='https://github.com/openclaw/fixture/releases/tag/v1.2.3'
+assert ${notes}=='https://github.com/openclaw/fixture/releases/download/v1.2.3/RELEASE-NOTES.md'
+`);
+    }
+  }
 });
 
 test('appcast preserves repeated historical builds while requiring every new build to increase', () => {
@@ -133,7 +158,7 @@ for version,build in [('1.0.2','3'),('1.0.1','1'),('1.0.0','1'),('0.9.0-beta.1',
 canonical=lambda item: ET.canonicalize(ET.tostring(item,encoding='unicode'),strip_text=True)
 history=[canonical(item) for item in root.findall('./channel/item')]
 xml=ET.tostring(root,encoding='unicode')
-entry=dict(title='New release',version='1.0.3',buildNumber='4',minimumSystemVersion='15.0',releaseUrl='https://example.test/release',assetUrl='https://example.test/new.zip',zipLength=55,edSignature='signature',pubDate='date')
+entry=dict(title='New release',version='1.0.3',buildNumber='4',minimumSystemVersion='15.0',releaseUrl='https://example.test/release',releaseNotesUrl='https://example.test/RELEASE-NOTES.md',assetUrl='https://example.test/new.zip',zipLength=55,edSignature='signature',pubDate='date')
 result=update(xml,entry)
 validate(result,entry)
 assert [canonical(item) for item in ET.fromstring(result).findall('./channel/item')[1:]]==history
@@ -656,7 +681,7 @@ test('prerelease appcast items stay off the default Sparkle update channel', () 
   python(`
 from appcast import update,validate
 xml='<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel/></rss>'
-base=dict(title='Fixture',buildNumber='12',minimumSystemVersion='15.0',releaseUrl='https://example.test/release',assetUrl='https://example.test/app.zip',zipLength=55,edSignature='signature',pubDate='date')
+base=dict(title='Fixture',buildNumber='12',minimumSystemVersion='15.0',releaseUrl='https://example.test/release',releaseNotesUrl='https://example.test/RELEASE-NOTES.md',assetUrl='https://example.test/app.zip',zipLength=55,edSignature='signature',pubDate='date')
 for channel in ('alpha','beta','rc'):
     entry=dict(base,version='1.2.3-'+channel+'.1')
     result=update(xml,entry)
