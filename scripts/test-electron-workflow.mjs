@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadWorkflow, workflowStep } from './workflow-source.cjs';
 import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(
@@ -43,6 +47,76 @@ assert.match(tag, /EXPECTED_TAG_OBJECT/);
 
 for (const unprivileged of [server, desktop, macos, verify]) {
   assert.doesNotMatch(unprivileged, /secrets\./, 'credential-free job references a release secret');
+}
+const electron = loadWorkflow('release-electron.yml');
+const qualifiedTag = 'refs/tags/${{ needs.validate.outputs.tag }}';
+const frozenTarget = '${{ needs.validate.outputs.target-sha }}';
+const frozenTagObject = '${{ needs.tag.outputs.tag-object-sha }}';
+assert.equal(electron.jobs.tag.outputs?.['tag-object-sha'], '${{ steps.freeze.outputs.tag-object-sha }}');
+const guards = [];
+for (const job of ['build-server', 'build-desktop', 'build-macos']) {
+  const [checkout, guard] = electron.jobs[job].steps;
+  assert.match(checkout.uses, /^actions\/checkout@/);
+  assert.equal(checkout.with.ref, job === 'build-server' ? frozenTarget : qualifiedTag);
+  assert.equal(guard.name, 'Verify frozen release tag');
+  assert.equal(guard.env.TAG, '${{ needs.validate.outputs.tag }}');
+  assert.equal(guard.env.TAG_OBJECT_SHA, frozenTagObject);
+  assert.equal(guard.env.TARGET_SHA, frozenTarget);
+  guards.push(guard.run);
+}
+
+const fixture = mkdtempSync(join(tmpdir(), 'electron-release-tag-'));
+try {
+  const source = join(fixture, 'source');
+  const checkout = join(fixture, 'checkout');
+  const env = { PATH: process.env.PATH, HOME: fixture, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', LANG: 'C' };
+  const git = (cwd, ...args) => execFileSync('git', [
+    '-c', 'user.name=Release Test', '-c', 'user.email=release@example.com',
+    '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args,
+  ], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  mkdirSync(source);
+  mkdirSync(checkout);
+  git(source, 'init', '-q', '-b', 'main');
+  git(source, 'commit', '-q', '--allow-empty', '-m', 'release');
+  const targetSha = git(source, 'rev-parse', 'HEAD');
+  git(source, 'tag', '-a', '-m', 'release', 'v1.2.3');
+  const tagObject = git(source, 'rev-parse', 'refs/tags/v1.2.3');
+  git(source, 'checkout', '-q', '-b', 'v1.2.3');
+  git(source, 'commit', '-q', '--allow-empty', '-m', 'shadow branch');
+  git(checkout, 'init', '-q');
+  git(checkout, 'fetch', '-q', '--no-tags', '--depth=1', source, '+refs/tags/v1.2.3:refs/tags/v1.2.3');
+  git(checkout, 'checkout', '-q', '--detach', 'refs/tags/v1.2.3');
+  assert.equal(git(checkout, 'describe', '--tags', '--exact-match'), 'v1.2.3');
+  for (const script of guards) {
+    const runGuard = (overrides = {}) => execFileSync('/bin/bash', ['-e', '-c', script], {
+      cwd: checkout, env: { ...env, TAG: 'v1.2.3', TAG_OBJECT_SHA: tagObject, TARGET_SHA: targetSha, ...overrides },
+      stdio: 'pipe',
+    });
+    runGuard();
+    assert.throws(() => runGuard({ TARGET_SHA: '0'.repeat(40) }));
+    assert.throws(() => runGuard({ TAG_OBJECT_SHA: '0'.repeat(40) }));
+  }
+  const freeze = workflowStep(electron, 'tag', 'id', 'freeze');
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction('github', 'context', 'core', 'process', freeze.with.script);
+  for (const existing of [false, true]) {
+    const outputs = {};
+    const github = { rest: { git: {
+      getRef: async () => {
+        if (!existing) throw Object.assign(new Error('missing'), { status: 404 });
+        return { data: { object: { type: 'tag', sha: tagObject } } };
+      },
+      getTag: async () => ({ data: { object: { type: 'commit', sha: targetSha } } }),
+      createTag: async () => ({ data: { sha: tagObject } }),
+      createRef: async () => {},
+    } } };
+    await execute(github, { repo: { owner: 'fixture', repo: 'electron' } }, {
+      setOutput: (name, value) => { outputs[name] = value; },
+    }, { env: { TAG: 'v1.2.3', TARGET_SHA: targetSha, EXPECTED_TAG_OBJECT: existing ? tagObject : '' } });
+    assert.deepEqual(outputs, { 'tag-object-sha': tagObject });
+  }
+} finally {
+  rmSync(fixture, { recursive: true, force: true });
 }
 assert.match(server, /goreleaser\/goreleaser-action/);
 assert.match(desktop, /--win nsis zip --x64/);
