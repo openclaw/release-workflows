@@ -64,6 +64,11 @@ for(const w of workflows){
     assert.equal(tagReads,0,'main dry run ignores previously released tags');
     const checkout=workflowStep(w,'validate','name','Check out exact release target');
     assert.match(checkout.with.ref,/!\(inputs.dry_run && github.event_name == 'workflow_dispatch'\)/);
+    assert.match(checkout.with.ref,/format\('refs\/tags\/\{0\}', steps\.inputs\.outputs\.tag\)/);
+    const verifier=step(w,'validate','Verify required SSH-signed tag');
+    assert.equal(verifier.env.EXPECTED_TAG_OBJECT,'${{ steps.repository.outputs.tag-object-sha }}');
+    assert.match(verifier.run,/git rev-parse HEAD/);
+    assert.match(verifier.run,/verify-tag "\$tag_object"/);
     assert.match(step(w,'validate','Verify required SSH-signed tag').if,/!\(inputs.dry_run && github.event_name == 'workflow_dispatch'\)/);
     context.sha='d'.repeat(40);
     await assert.rejects(resolve(github,context,core,{env:{TAG:'v1.2.3',DRY_RUN:'true'}}),/caller must run at protected/);
