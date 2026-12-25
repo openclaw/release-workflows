@@ -178,6 +178,18 @@ const tests = [
   ['allowed SSH-signed tag is accepted by both gates', () => withSignedTagFixture((fixture, script) => {
     runSignedTagPolicy(fixture, script);
   })],
+  ['same-name branch cannot supply release signer policy', () => withSignedTagFixture((fixture, script) => {
+    assert.throws(() => runSignedTagPolicy(fixture, script, 'v1.2.3', (checkout) => {
+      fixture.git(['switch', '-c', 'v1.2.3'], checkout);
+      fixture.git(['commit', '--allow-empty', '-qm', 'shadow branch'], checkout);
+    }), /working tree does not match the frozen target/);
+  })],
+  ['signed-tag gates select a qualified tag or frozen commit', () => {
+    const source = workflowStep(workflow, 'validate', 'name', 'Check out exact release target');
+    const publication = workflowStep(workflow, 'publish', 'name', 'Check out frozen source for signed-tag policy');
+    assert.match(source.with.ref, /format\('refs\/tags\/\{0\}', steps\.inputs\.outputs\.tag\)/);
+    assert.equal(publication.with.ref, '${{ needs.validate.outputs.target-sha }}');
+  }],
   ['publication repeats the exact signed-tag policy', () => {
     assert.equal(publishSignedTagScript, signedTagScript);
   }],
