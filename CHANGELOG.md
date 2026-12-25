@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Schedule weekly Dependabot updates for GitHub Actions with a seven-day cooldown.
+
 ## 1.15.0 - 2026-12-24
 
 **Highlights:** Both app workflows now support Sparkle 2.11.1, and Swift command-line tools can opt into Apple Silicon–only releases. Existing defaults stay the same.
