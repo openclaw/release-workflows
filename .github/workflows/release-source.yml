@@ -243,11 +243,12 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         persist-credentials: false
-        ref: "${{ inputs.require-signed-tag && !(inputs.dry_run && github.event_name == 'workflow_dispatch') && steps.inputs.outputs.tag || steps.repository.outputs.target-sha
+        ref: "${{ inputs.require-signed-tag && !(inputs.dry_run && github.event_name == 'workflow_dispatch') && format('refs/tags/{0}', steps.inputs.outputs.tag) || steps.repository.outputs.target-sha
           }}"
     - name: Verify required SSH-signed tag
       if: inputs.require-signed-tag && !(inputs.dry_run && github.event_name == 'workflow_dispatch')
       env:
+        EXPECTED_TAG_OBJECT: "${{ steps.repository.outputs.tag-object-sha }}"
         TAG: "${{ steps.inputs.outputs.tag }}"
         TARGET_SHA: "${{ steps.repository.outputs.target-sha }}"
       run: |
@@ -257,15 +258,24 @@ jobs:
           echo "$policy must be a nonempty regular file when require-signed-tag is enabled" >&2
           exit 1
         }
-        [[ "$(git cat-file -t "refs/tags/$TAG")" == tag ]] || {
+        [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]] || {
+          echo 'working tree does not match the frozen target' >&2
+          exit 1
+        }
+        tag_object=$(git rev-parse --verify "refs/tags/$TAG")
+        [[ "$tag_object" == "$EXPECTED_TAG_OBJECT" ]] || {
+          echo "$TAG object changed after freezing" >&2
+          exit 1
+        }
+        [[ "$(git cat-file -t "$tag_object")" == tag ]] || {
           echo "$TAG must be an annotated SSH-signed tag" >&2
           exit 1
         }
-        [[ "$(git rev-parse "refs/tags/$TAG^{}")" == "$TARGET_SHA" ]] || {
+        [[ "$(git rev-parse "$tag_object^{}")" == "$TARGET_SHA" ]] || {
           echo "$TAG does not peel to the frozen target" >&2
           exit 1
         }
-        git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$policy" verify-tag "$TAG"
+        git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$policy" verify-tag "$tag_object"
     - name: Validate release metadata
       id: metadata
       env:

@@ -44,6 +44,10 @@ assert.match(tag, /EXPECTED_TAG_OBJECT/);
 for (const unprivileged of [server, desktop, macos, verify]) {
   assert.doesNotMatch(unprivileged, /secrets\./, 'credential-free job references a release secret');
 }
+for (const build of [server, desktop, macos]) {
+  assert.match(build, /ref: \$\{\{ needs\.validate\.outputs\.target-sha \}\}/);
+  assert.doesNotMatch(build, /ref: \$\{\{ needs\.validate\.outputs\.tag \}\}/);
+}
 assert.match(server, /goreleaser\/goreleaser-action/);
 assert.match(desktop, /--win nsis zip --x64/);
 assert.match(desktop, /--linux AppImage deb --x64/);

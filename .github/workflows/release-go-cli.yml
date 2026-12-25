@@ -381,7 +381,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.require-signed-tag && !inputs.dry-run && steps.inputs.outputs.tag || steps.repository.outputs.target-sha }}
+          ref: ${{ inputs.require-signed-tag && !inputs.dry-run && format('refs/tags/{0}', steps.inputs.outputs.tag) || steps.repository.outputs.target-sha }}
 
       - name: Verify required SSH-signed tag
         if: inputs.require-signed-tag && !inputs.dry-run
@@ -394,6 +394,10 @@ jobs:
           policy=.github/release-allowed-signers
           [[ -f "$policy" && ! -L "$policy" && -s "$policy" ]] || {
             echo "$policy must be a nonempty regular file when require-signed-tag is enabled" >&2
+            exit 1
+          }
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]] || {
+            echo 'working tree does not match the frozen target' >&2
             exit 1
           }
           tag_object=$(git rev-parse --verify "refs/tags/$TAG")
@@ -2972,7 +2976,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.target-sha }}
           fetch-depth: 0
       - name: Reverify required SSH-signed tag before publication
         if: inputs.require-signed-tag
@@ -2985,6 +2989,10 @@ jobs:
           policy=.github/release-allowed-signers
           [[ -f "$policy" && ! -L "$policy" && -s "$policy" ]] || {
             echo "$policy must be a nonempty regular file when require-signed-tag is enabled" >&2
+            exit 1
+          }
+          [[ "$(git rev-parse HEAD)" == "$TARGET_SHA" ]] || {
+            echo 'working tree does not match the frozen target' >&2
             exit 1
           }
           tag_object=$(git rev-parse --verify "refs/tags/$TAG")
