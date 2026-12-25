@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CALLEE = 'openclaw/release-workflows/.github/workflows/release-source.yml'
-PIN = 'e8219d04aef4d5ce2257d8adb1625da9b6de3339'
+PIN = '647e723d6e55a329614665b2d0ace005aace7ad1'
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
