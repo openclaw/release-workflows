@@ -15,12 +15,12 @@ The configurable checksum filename must be distinct from release controls and pa
 
 All archetypes reject checksum filenames ending in a dot during input validation because GitHub renames those assets on upload.
 
-Callers pin the stable `@v1` compatibility tag, never a branch or pre-release tag:
+Pin callers to the full commit SHA of a reviewed stable release. Update that SHA through a reviewed pull request. The examples currently pin the merged release-ref security fix from [#119](https://github.com/openclaw/release-workflows/pull/119) ahead of its first signed release.
 
 ```yaml
 jobs:
   release:
-    uses: openclaw/release-workflows/.github/workflows/release-go-cli.yml@v1
+    uses: openclaw/release-workflows/.github/workflows/release-go-cli.yml@647e723d6e55a329614665b2d0ace005aace7ad1
 ```
 
 ## Go CLI no-publish rehearsals
@@ -392,9 +392,9 @@ The signing job imports the `.p12` into a unique ephemeral keychain, adds that k
 
 ## Versioning policy
 
-Reusable workflows are immutable at release tags. Callers use the moving major compatibility tag (`@v1`). We cut immutable SemVer tags for auditability and move `v1` only for backward-compatible changes. Breaking input, secret, output, asset, or trust-policy changes require `v2`.
+Callers pin the full commit SHA from a reviewed, signed SemVer tag. We keep SemVer tags immutable and move `v1` only for backward-compatible changes. Use `v1` to discover updates, then review and update each caller pin. Breaking input, secret, output, asset, or trust-policy changes require `v2`.
 
-Pre-release tags such as `v1.0.0-alpha.1` validate the pipeline before a compatibility tag moves. Caller migrations begin only after `v1` exists.
+Pre-release tags such as `v1.0.0-alpha.1` validate the pipeline before a compatibility tag moves. Caller migrations normally begin after a signed stable release is available. The release-ref security rollout uses the reviewed merge commit from #119 until a signed release includes it.
 
 ## Validation
 
