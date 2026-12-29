@@ -99,15 +99,18 @@ const commit = (sourceTree, parents = []) => git(["commit-tree", sourceTree, ...
 let cases = 0;
 try {
   git(["init", "-q"]);
+  const shimPath = ".agents/skills/autoreview/SKILL.md";
   const base = commit(tree(null, {
     "README.md": "readme\n", "CHANGELOG.md": "changelog\n", "docs/guide.md": "guide\n",
-    "docs/delete.md": "delete\n", "main.go": "package main\n",
+    "docs/delete.md": "delete\n", "main.go": "package main\n", [shimPath]: "shared skill instructions\n",
   }));
   const make = (files, parent = base) => {
     const head = commit(tree(parent, files), [parent]);
     return { base: parent, head, merge: commit(git(["rev-parse", `${head}^{tree}`]), [parent, head]) };
   };
   const docs = make({ "docs/guide.md": "updated\n" });
+  const shimEdit = { [shimPath]: "updated shared skill instructions\n" };
+  const shim = make(shimEdit);
   const check = (name, revision, expected, overrides = {}, fatal = false) => {
     git(["checkout", "--detach", "-q", "-f", revision.merge]);
     const output = path.join(root, "output");
@@ -144,6 +147,24 @@ try {
     "docs/with space.md": "space", "docs/with\ttab.md": "tab", "docs/with\nnewline.md": "newline",
     "docs/back\\slash.md": "slash", "docs/-option.md": "dash", "docs/文档.md": "unicode",
   }), "0");
+  check("only the Auto Review forwarding file changed", shim, "0");
+  check("forwarding file and documentation", make({ ...shimEdit, "README.md": "updated" }), "1");
+  check("forwarding file and runtime code", make({ ...shimEdit, "main.go": "changed" }), "1");
+  check("forwarding file deletion", make({ [shimPath]: null }), "1");
+  const noShimBase = commit(tree(base, { [shimPath]: null }), [base]);
+  check("forwarding file addition", make(shimEdit, noShimBase), "1");
+  check("documentation moved to the forwarding path", make({ "docs/guide.md": null, [shimPath]: "guide\n" }, noShimBase), "1");
+  check("forwarding file moved to docs", make({ [shimPath]: null, "docs/moved.md": "shared skill instructions\n" }), "1");
+  check("forwarding file mode change", make({ [shimPath]: { mode: "100755", content: "shared skill instructions\n" } }), "1");
+  const executableBase = commit(tree(base, { [shimPath]: { mode: "100755", content: "shared skill instructions\n" } }), [base]);
+  check("executable forwarding file edit", make({ [shimPath]: { mode: "100755", content: shimEdit[shimPath] } }, executableBase), "1");
+  check("forwarding file becomes a symlink", make({ [shimPath]: { mode: "120000", content: "../elsewhere" } }), "1");
+  for (const otherSkill of [".agents/skills/autoreview/README.md", ".agents/skills/crabbox/SKILL.md", "skills/crabbox/SKILL.md"]) {
+    check(`other skill path: ${otherSkill}`, make({ [otherSkill]: "changed" }), "1");
+  }
+  check("forwarding file with unverified head", shim, "1", { PR_HEAD_SHA: docs.head });
+  const mixedShimTree = tree(base, { ...shimEdit, "main.go": "merge-only code change" });
+  check("forwarding file PR merge tree contains code absent from its head", { ...shim, merge: commit(mixedShimTree, [base, shim.head]) }, "1");
   check("mixed changes", make({ "docs/guide.md": "updated", "main.go": "changed" }), "1");
   check("code deletion", make({ "main.go": null }), "1");
   check("code moved into docs", make({ "main.go": null, "docs/main.go": "package main\n" }), "1");
@@ -195,6 +216,9 @@ try {
   fs.writeFileSync(path.join(tools, "git"), `#!/bin/bash\nif [ "$1" = diff ]; then\n  if [ "$FAIL_DIFF" = partial ]; then "$NATIVE_GIT" "$@"; fi\n  exit 2\nfi\nexec "$NATIVE_GIT" "$@"\n`, { mode: 0o755 });
   for (const failure of ["empty", "partial"]) check(`${failure} Git diff failure`, docs, "1", {
     PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: failure,
+  });
+  check("partial forwarding file diff failure", shim, "1", {
+    PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: "partial",
   });
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

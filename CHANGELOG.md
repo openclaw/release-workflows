@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skip the Crabbox release snapshot for a verified standalone content edit to the repository-local Auto Review forwarding file. The required check still verifies the merge checkout and Apple Silicon runner.
+
 ## 1.15.0 - 2026-12-24
 
 **Highlights:** Both app workflows now support Sparkle 2.11.1, and Swift command-line tools can opt into Apple Silicon–only releases. Existing defaults stay the same.

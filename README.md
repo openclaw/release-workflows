@@ -102,13 +102,21 @@ code-owner approval before changing them. Keep the ordinary Crabbox CI workflow
 separate; the ruleset workflow is the independent trust anchor for
 release-build proof.
 
-The check skips Go setup, the snapshot build, and the embedded VM daemon probe
-only for a verified, nonempty change set of regular files under `docs/` or the
-root `README.md` and `CHANGELOG.md`. It compares the event base with the exact
-checked-out merge tree after binding both merge parents to the event base and
-PR head. Regular documentation deletions qualify; symlinks, submodules, type
-changes, tests, build inputs, empty diffs, and uncertain comparisons require
-the full snapshot. Identity and Apple Silicon checks always run.
+The check compares the event base with the exact checked-out merge tree after
+binding both merge parents to the event base and PR head. Identity and Apple
+Silicon checks always run. The check skips Go setup, the snapshot build, and
+the embedded VM daemon probe in two cases.
+
+- Every change is to a regular file under `docs/` or to the root `README.md` or
+  `CHANGELOG.md`, with at least one such change. Regular documentation deletions
+  qualify.
+- The only change edits the existing repository-local Auto Review forwarding
+  file at `.agents/skills/autoreview/SKILL.md`, with Git mode `100644` on both
+  sides. File additions, deletions, moves, mode changes, and edits alongside
+  other files require the full snapshot.
+
+Symlinks, submodules, type changes, tests, build inputs, empty diffs, and
+uncertain comparisons require the full snapshot.
 
 Before any exempt path becomes a compilation, embed, build-hook, archive, or
 release-notes input, remove its exemption here through normal protected

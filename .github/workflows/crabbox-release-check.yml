@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           export GIT_NO_REPLACE_OBJECTS=1
-          docs_only() {
+          snapshot_exempt() {
             test "$GITHUB_EVENT_NAME" = pull_request || return 1
             test "$PR_BASE_REPOSITORY" = "$GITHUB_REPOSITORY" || return 1
             test "$PR_BASE_REF" = "$GITHUB_BASE_REF" || return 1
@@ -60,27 +60,35 @@ jobs:
             # pipefail keeps a failed/partial Git diff from granting the exemption.
             git diff --raw --no-abbrev --no-ext-diff --no-textconv --no-renames \
               --ignore-submodules=none -z "$PR_BASE_SHA" "$GITHUB_SHA" -- | (
-              changed=0
+              change_kind=
               while IFS= read -r -d '' record; do
                 IFS= read -r -d '' path || exit 1
                 [[ "$record" =~ ^:(100644|100755|000000)\ (100644|100755|000000)\ [0-9a-f]{40}\ [0-9a-f]{40}\ [AMD]$ ]] || exit 1
                 # Remove an exemption through protected CODEOWNER review before a path
                 # becomes a compilation, embed, hook, archive, or release-notes input.
                 case "$path" in
-                  docs/*|README.md|CHANGELOG.md) ;;
+                  docs/*|README.md|CHANGELOG.md)
+                    test "$change_kind" != autoreview || exit 1
+                    change_kind=docs
+                    ;;
+                  .agents/skills/autoreview/SKILL.md)
+                    # This repository-local forwarding file qualifies only by itself.
+                    test -z "$change_kind" || exit 1
+                    [[ "$record" == ':100644 100644 '*" M" ]] || exit 1
+                    change_kind=autoreview
+                    ;;
                   *) exit 1 ;;
                 esac
-                changed=1
               done
-              test -z "$record" && test "$changed" = 1
+              test -z "$record" && test -n "$change_kind"
             )
           }
           snapshot_required=1
-          if docs_only; then
+          if snapshot_exempt; then
             snapshot_required=0
           fi
           echo "snapshot-required=$snapshot_required" >> "$GITHUB_OUTPUT"
-          echo "Snapshot required: $snapshot_required (only verified docs-only changes are exempt)"
+          echo "Snapshot required: $snapshot_required (verified docs-only or standalone Auto Review forwarding edits may be exempt)"
 
       - name: Set up Go
         if: steps.admission.outputs.snapshot-required != '0'
