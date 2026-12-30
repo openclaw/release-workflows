@@ -100,9 +100,14 @@ let cases = 0;
 try {
   git(["init", "-q"]);
   const shimPath = ".agents/skills/autoreview/SKILL.md";
+  const catalogSkillPath = "skills/crabbox/SKILL.md";
+  const repositorySkillPath = ".agents/skills/crabbox/SKILL.md";
+  const originalSkill = "Crabbox skill instructions\n";
+  const updatedSkill = "updated Crabbox skill instructions\n";
   const base = commit(tree(null, {
     "README.md": "readme\n", "CHANGELOG.md": "changelog\n", "docs/guide.md": "guide\n",
     "docs/delete.md": "delete\n", "main.go": "package main\n", [shimPath]: "shared skill instructions\n",
+    [catalogSkillPath]: originalSkill, [repositorySkillPath]: originalSkill,
   }));
   const make = (files, parent = base) => {
     const head = commit(tree(parent, files), [parent]);
@@ -111,6 +116,8 @@ try {
   const docs = make({ "docs/guide.md": "updated\n" });
   const shimEdit = { [shimPath]: "updated shared skill instructions\n" };
   const shim = make(shimEdit);
+  const skillEdit = { [catalogSkillPath]: updatedSkill, [repositorySkillPath]: updatedSkill };
+  const skillPair = make(skillEdit);
   const check = (name, revision, expected, overrides = {}, fatal = false) => {
     git(["checkout", "--detach", "-q", "-f", revision.merge]);
     const output = path.join(root, "output");
@@ -159,6 +166,24 @@ try {
   const executableBase = commit(tree(base, { [shimPath]: { mode: "100755", content: "shared skill instructions\n" } }), [base]);
   check("executable forwarding file edit", make({ [shimPath]: { mode: "100755", content: shimEdit[shimPath] } }, executableBase), "1");
   check("forwarding file becomes a symlink", make({ [shimPath]: { mode: "120000", content: "../elsewhere" } }), "1");
+  check("both Crabbox skill copies change together", skillPair, "0");
+  check("Crabbox skill copies and documentation", make({ ...skillEdit, "README.md": "updated", "docs/guide.md": "updated" }), "0");
+  check("Crabbox skill copies and runtime code", make({ ...skillEdit, "main.go": "changed" }), "1");
+  check("Crabbox skill copies and Auto Review forwarding file", make({ ...skillEdit, ...shimEdit }), "1");
+  check("Crabbox skill copies and an unknown skill", make({ ...skillEdit, "skills/crabbox-quickstart/SKILL.md": "changed" }), "1");
+  check("Crabbox skill copies differ after the edit", make({ ...skillEdit, [repositorySkillPath]: "different instructions" }), "1");
+  const unequalSkillsBase = commit(tree(base, { [repositorySkillPath]: "different original instructions" }), [base]);
+  check("Crabbox skill copies differ before the edit", make(skillEdit, unequalSkillsBase), "1");
+  const noSkillsBase = commit(tree(base, { [catalogSkillPath]: null, [repositorySkillPath]: null }), [base]);
+  check("both Crabbox skill copies added", make(skillEdit, noSkillsBase), "1");
+  check("both Crabbox skill copies removed", make({ [catalogSkillPath]: null, [repositorySkillPath]: null }), "1");
+  check("Crabbox skill renamed to docs", make({ ...skillEdit, [repositorySkillPath]: null, "docs/moved.md": originalSkill }), "1");
+  check("Crabbox skill mode changes with matching content", make({
+    ...skillEdit, [repositorySkillPath]: { mode: "100755", content: updatedSkill },
+  }), "1");
+  check("Crabbox skill becomes a symlink", make({ ...skillEdit, [repositorySkillPath]: { mode: "120000", content: "../elsewhere" } }), "1");
+  const mixedSkillTree = tree(base, { ...skillEdit, "main.go": "merge-only code change" });
+  check("skill pair PR merge tree contains code absent from its head", { ...skillPair, merge: commit(mixedSkillTree, [base, skillPair.head]) }, "1");
   for (const otherSkill of [".agents/skills/autoreview/README.md", ".agents/skills/crabbox/SKILL.md", "skills/crabbox/SKILL.md"]) {
     check(`other skill path: ${otherSkill}`, make({ [otherSkill]: "changed" }), "1");
   }
@@ -218,6 +243,9 @@ try {
     PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: failure,
   });
   check("partial forwarding file diff failure", shim, "1", {
+    PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: "partial",
+  });
+  check("partial matching skill pair diff failure", skillPair, "1", {
     PATH: `${tools}:${env.PATH}`, NATIVE_GIT: nativeGit, FAIL_DIFF: "partial",
   });
 } finally {
