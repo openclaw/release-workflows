@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Recover signed-tag source releases without counting previous tag-push runs of the same publisher as independent CI. Branch checks and required contexts still gate publication.
+- Skip the Crabbox release snapshot for a verified standalone content edit to the repository-local Auto Review forwarding file. The required check still verifies the merge checkout and Apple Silicon runner.
 
 ## 1.15.0 - 2026-12-24
 
