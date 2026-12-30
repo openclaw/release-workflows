@@ -246,6 +246,7 @@ jobs:
         ref: "${{ inputs.require-signed-tag && !(inputs.dry_run && github.event_name == 'workflow_dispatch') && format('refs/tags/{0}', steps.inputs.outputs.tag) || steps.repository.outputs.target-sha
           }}"
     - name: Verify required SSH-signed tag
+      id: signed-tag
       if: inputs.require-signed-tag && !(inputs.dry_run && github.event_name == 'workflow_dispatch')
       env:
         EXPECTED_TAG_OBJECT: "${{ steps.repository.outputs.tag-object-sha }}"
@@ -455,12 +456,24 @@ jobs:
         DEFAULT_BRANCH: "${{ steps.repository.outputs.default-branch }}"
         STRICT_CHECKS: "${{ inputs.strict-checks }}"
         TARGET_SHA: "${{ steps.repository.outputs.target-sha }}"
+        VERIFIED_TAG: "${{ steps.signed-tag.outcome == 'success' && steps.inputs.outputs.tag || '' }}"
       with:
         script: |
           const acceptableConclusions = new Set(['success', 'neutral', 'skipped']);
           const currentRunId = context.runId;
           const allowedCheckEvents = new Set(JSON.parse(process.env.CI_CHECK_EVENTS));
           const normalizeContext = (name) => name.toLowerCase();
+          const verifiedTag = process.env.VERIFIED_TAG;
+          let recoveryPublisher;
+          if (verifiedTag && context.eventName === 'workflow_dispatch' && context.ref === `refs/heads/${process.env.DEFAULT_BRANCH}`) {
+            const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: currentRunId });
+            if (run?.id !== currentRunId || run.event !== context.eventName || run.head_sha !== context.sha ||
+                run.head_branch !== process.env.DEFAULT_BRANCH || run.repository?.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
+                !Number.isSafeInteger(run.workflow_id) || run.workflow_id <= 0) {
+              throw new Error('Incomplete signed-tag recovery workflow identity');
+            }
+            recoveryPublisher = { workflowId: run.workflow_id, tag: verifiedTag };
+          }
           // ci-check-event-filter-begin
           const filterCheckRunsByEvent = ({ checkRuns, allowedEvents, currentRunId, workflowRunEvents, info }) => {
             const accepted = [];
@@ -483,7 +496,7 @@ jobs:
           };
           // ci-check-event-filter-end
           // ci-check-collector-begin
-          const collectCheckRuns = async ({ github, repo, targetSha, allowedEvents, currentRunId }) => {
+          const collectCheckRuns = async ({ github, repo, targetSha, allowedEvents, currentRunId, recoveryPublisher, info }) => {
             const checkRuns = [];
             const workflowRunEvents = new Map();
             const seenSuites = new Set();
@@ -498,7 +511,11 @@ jobs:
                     object(oid: $sha) { ... on Commit {
                       oid
                       checkSuites(first: 100, after: $cursor) {
-                        nodes { databaseId workflowRun { databaseId event } }
+                        nodes {
+                          databaseId
+                          branch { prefix name }
+                          workflowRun { databaseId event workflow { databaseId } }
+                        }
                         pageInfo { hasNextPage endCursor }
                       }
                     } }
@@ -521,6 +538,12 @@ jobs:
                   }
                   workflowRunEvents.set(run.databaseId, run.event);
                   if (run.databaseId === currentRunId || (allowedEvents.size > 0 && !allowedEvents.has(run.event))) continue;
+                  // A previous publication attempt on the frozen tag is downstream of source CI.
+                  if (recoveryPublisher && run.event === 'push' && run.workflow?.databaseId === recoveryPublisher.workflowId &&
+                      suite.branch?.prefix === 'refs/tags/' && suite.branch.name === recoveryPublisher.tag) {
+                    info?.(`Ignoring publisher run ${run.databaseId} on verified tag ${recoveryPublisher.tag}`);
+                    continue;
+                  }
                 }
                 checkRuns.push(...await github.paginate(github.rest.checks.listForSuite, {
                   ...repo, check_suite_id: suite.databaseId, per_page: 100, filter: 'latest',
@@ -745,6 +768,8 @@ jobs:
               targetSha: process.env.TARGET_SHA,
               allowedEvents: allowedCheckEvents,
               currentRunId,
+              recoveryPublisher,
+              info: (message) => core.info(message),
             });
             const checkRuns = filterCheckRunsByEvent({
               checkRuns: allCheckRuns,
