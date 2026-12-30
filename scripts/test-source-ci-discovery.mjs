@@ -2,7 +2,12 @@
 import assert from 'node:assert/strict';
 import { extractMarkedSource, loadWorkflow, workflowStep } from './workflow-source.cjs';
 
-const script = workflowStep(loadWorkflow('release-source.yml'), 'validate', 'name', 'Require independent CI green on frozen target').with.script;
+const workflow = loadWorkflow('release-source.yml');
+const gateStep = workflowStep(workflow, 'validate', 'name', 'Require independent CI green on frozen target');
+const script = gateStep.with.script;
+const signedTag = workflowStep(workflow, 'validate', 'id', 'signed-tag');
+assert.equal(signedTag.if, "inputs.require-signed-tag && !(inputs.dry_run && github.event_name == 'workflow_dispatch')");
+assert.equal(gateStep.env.VERIFIED_TAG, "${{ steps.signed-tag.outcome == 'success' && steps.inputs.outputs.tag || '' }}");
 const load = (begin, end, names) => new Function(`${extractMarkedSource(script, begin, end)}\nreturn { ${names} };`)();
 const { collectCheckRuns } = load('// ci-check-collector-begin', '// ci-check-collector-end', 'collectCheckRuns');
 const { filterCheckRunsByEvent } = load('// ci-check-event-filter-begin', '// ci-check-event-filter-end', 'filterCheckRunsByEvent');
@@ -104,4 +109,81 @@ const unavailable = fixture([suite(1, 'push')]);
 unavailable.github.paginate = async () => { throw new Error('checks unavailable'); };
 await assert.rejects(collectCheckRuns(unavailable.args), /checks unavailable/);
 
-console.log('Source CI discovery: paginated 1104 suites; retained eligible failures and unknown checks; incomplete reads rejected');
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const executeGate = new AsyncFunction('github', 'context', 'core', 'process', 'Date', script);
+const publisherWorkflowId = 73;
+const recoveryTag = 'v1.2.3';
+const dispatch = { repo, runId: currentRunId, eventName: 'workflow_dispatch', ref: 'refs/heads/main', sha: 'b'.repeat(40) };
+const recoveryRun = {
+  id: currentRunId, workflow_id: publisherWorkflowId, event: 'workflow_dispatch',
+  head_sha: dispatch.sha, head_branch: 'main', repository: { full_name: 'openclaw/fixture' },
+};
+const publisherSuite = {
+  databaseId: 2, branch: { prefix: 'refs/tags/', name: recoveryTag },
+  workflowRun: { databaseId: 300, event: 'push', workflow: { databaseId: publisherWorkflowId } },
+};
+const independentSuite = suite(1, 'push');
+
+async function recoveryGate({ priorSuite = publisherSuite, context = dispatch, tag = recoveryTag,
+  run = recoveryRun, independentConclusion = 'success', independent = true, independentAppId = 17, status = null } = {}) {
+  const { github, fetched } = fixture([...(independent ? [independentSuite] : []), priorSuite], new Map([
+    [1, [{ ...check('validate', 10001, independentConclusion), app: { id: independentAppId } }]],
+    [2, [{ ...check('validate', 300, 'failure'), app: { id: 17 } }]],
+  ]));
+  let runReads = 0;
+  github.rest.actions = { getWorkflowRun: async (request) => {
+    runReads += 1;
+    assert.deepEqual(request, { ...repo, run_id: currentRunId });
+    return { data: run };
+  } };
+  github.rest.repos = { getBranch: async () => ({ data: {} }), listCommitStatusesForRef: 'statuses' };
+  const paginate = github.paginate;
+  github.paginate = async (route, request) => {
+    if (route === 'statuses') return status ? [status] : [];
+    if (route.includes('/rules/branches/')) return [{ type: 'required_status_checks', parameters: {
+      required_status_checks: [{ context: 'validate', integration_id: 17 }],
+    } }];
+    return paginate(route, request);
+  };
+  const errors = [];
+  let now = -900_000;
+  await executeGate(github, context, { info() {}, setFailed: error => errors.push(error) }, { env: {
+    CI_CHECK_EVENTS: '["push"]', DEFAULT_BRANCH: 'main', STRICT_CHECKS: 'true', TARGET_SHA: targetSha,
+    VERIFIED_TAG: tag,
+  } }, { now: () => now += 900_000 });
+  return { errors, fetched, runReads };
+}
+
+assert.deepEqual(await recoveryGate(), { errors: [], fetched: [1], runReads: 1 });
+assert.match((await recoveryGate({ independentConclusion: 'failure' })).errors[0], /validate@app:17=completed\/failure/);
+assert.match((await recoveryGate({ independent: false })).errors[0], /required checks: validate@app:17=missing/);
+assert.match((await recoveryGate({ independentAppId: 91 })).errors[0], /required checks: validate@app:17=missing/);
+assert.match((await recoveryGate({ status: { context: 'external-ci', state: 'failure' } })).errors[0], /external-ci=status\/failure/);
+for (const priorSuite of [
+  { ...publisherSuite, branch: { prefix: 'refs/heads/', name: recoveryTag } },
+  { ...publisherSuite, branch: { prefix: 'refs/tags/', name: 'v1.2.2' } },
+  { ...publisherSuite, branch: null },
+  { ...publisherSuite, workflowRun: null },
+  { ...publisherSuite, workflowRun: { ...publisherSuite.workflowRun, workflow: null } },
+  { ...publisherSuite, workflowRun: { ...publisherSuite.workflowRun, workflow: { databaseId: 91 } } },
+]) {
+  const result = await recoveryGate({ priorSuite });
+  assert.deepEqual(result.fetched, [1, 2]);
+  assert.match(result.errors[0], /completed\/failure/);
+}
+for (const options of [
+  { tag: '' },
+  { context: { ...dispatch, eventName: 'push' } },
+  { context: { ...dispatch, ref: `refs/tags/${recoveryTag}` } },
+]) {
+  const result = await recoveryGate(options);
+  assert.equal(result.runReads, 0);
+  assert.deepEqual(result.fetched, [1, 2]);
+  assert.match(result.errors[0], /completed\/failure/);
+}
+for (const change of [{ id: 43 }, { event: 'push' }, { head_sha: targetSha }, { head_branch: 'other' },
+  { repository: { full_name: 'openclaw/another-repo' } }, { workflow_id: null }]) {
+  await assert.rejects(recoveryGate({ run: { ...recoveryRun, ...change } }), /signed-tag recovery workflow identity/);
+}
+
+console.log('Source CI discovery: complete pagination, independent check enforcement, and verified signed-tag publisher recovery');
