@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skip the Crabbox snapshot for matching content edits to both existing Crabbox skill copies, with other edits limited to qualifying documentation. The required identity and Apple Silicon checks still run.
 - Recover signed-tag source releases without counting previous tag-push runs of the same publisher as independent CI. Branch checks and required contexts still gate publication.
 - Skip the Crabbox release snapshot for a verified standalone content edit to the repository-local Auto Review forwarding file. The required check still verifies the merge checkout and Apple Silicon runner.
 

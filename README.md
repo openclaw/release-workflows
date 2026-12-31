@@ -111,11 +111,17 @@ release-build proof.
 The check compares the event base with the exact checked-out merge tree after
 binding both merge parents to the event base and PR head. Identity and Apple
 Silicon checks always run. The check skips Go setup, the snapshot build, and
-the embedded VM daemon probe in two cases.
+the embedded VM daemon probe in these cases.
 
 - Every change is to a regular file under `docs/` or to the root `README.md` or
   `CHANGELOG.md`, with at least one such change. Regular documentation deletions
   qualify.
+- The existing Crabbox skill at `skills/crabbox/SKILL.md` and its repository
+  copy at `.agents/skills/crabbox/SKILL.md` both receive the same content edit.
+  Both copies must have identical contents before and after, with Git mode
+  `100644` on both sides. The same PR may include documentation changes that
+  qualify under the first rule. The separate Crabbox Docs check still validates
+  both copies and builds the published site.
 - The only change edits the existing repository-local Auto Review forwarding
   file at `.agents/skills/autoreview/SKILL.md`, with Git mode `100644` on both
   sides. File additions, deletions, moves, mode changes, and edits alongside

@@ -61,6 +61,8 @@ jobs:
             git diff --raw --no-abbrev --no-ext-diff --no-textconv --no-renames \
               --ignore-submodules=none -z "$PR_BASE_SHA" "$GITHUB_SHA" -- | (
               change_kind=
+              catalog_skill_edit=
+              repository_skill_edit=
               while IFS= read -r -d '' record; do
                 IFS= read -r -d '' path || exit 1
                 [[ "$record" =~ ^:(100644|100755|000000)\ (100644|100755|000000)\ [0-9a-f]{40}\ [0-9a-f]{40}\ [AMD]$ ]] || exit 1
@@ -77,10 +79,23 @@ jobs:
                     [[ "$record" == ':100644 100644 '*" M" ]] || exit 1
                     change_kind=autoreview
                     ;;
+                  .agents/skills/crabbox/SKILL.md|skills/crabbox/SKILL.md)
+                    test "$change_kind" != autoreview || exit 1
+                    [[ "$record" == ':100644 100644 '*" M" ]] || exit 1
+                    if [[ "$path" == skills/crabbox/SKILL.md ]]; then
+                      catalog_skill_edit="$record"
+                    else
+                      repository_skill_edit="$record"
+                    fi
+                    change_kind=docs
+                    ;;
                   *) exit 1 ;;
                 esac
               done
-              test -z "$record" && test -n "$change_kind"
+              # Both records must match, including both blob IDs. Docs and the
+              # standalone forwarding edit leave both records empty.
+              test -z "$record" && test -n "$change_kind" &&
+                test "$catalog_skill_edit" = "$repository_skill_edit"
             )
           }
           snapshot_required=1
@@ -88,7 +103,7 @@ jobs:
             snapshot_required=0
           fi
           echo "snapshot-required=$snapshot_required" >> "$GITHUB_OUTPUT"
-          echo "Snapshot required: $snapshot_required (verified docs-only or standalone Auto Review forwarding edits may be exempt)"
+          echo "Snapshot required: $snapshot_required (verified docs, matching Crabbox skill edits, or a standalone Auto Review forwarding edit may be exempt)"
 
       - name: Set up Go
         if: steps.admission.outputs.snapshot-required != '0'
